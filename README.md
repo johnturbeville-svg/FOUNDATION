@@ -1,0 +1,38 @@
+# FOUNDATION by VR.FX
+
+Electric bass instrument (VST3 + standalone) for Windows. The basses are physically modelled: each note is a
+vibrating string read by magnetic pickups, so notes sustain like a real bass and nothing is sampled.
+
+**Basses:** '74 P (split coil, roundwounds) · '69 J (both pickups) · J Bridge (bridge pickup solo) · Flat P (flatwounds) · 5-String (low B)
+
+**Styles:** Finger · Pick · Slap / Pop (thumb on the low strings, pop on the high ones; velocity 20 or less = ghost note) · Mute · Dead
+
+## Playing it
+
+| Control | What it does |
+|---|---|
+| Key switches | C-1 Finger, C#-1 Pick, D-1 Slap/Pop, D#-1 Mute, E-1 Dead (MIDI notes 12–16; DAWs with middle C = C3) |
+| Position | Where the hand sits on the neck (fret 0–20). Higher = the same notes on thicker strings: darker, rounder |
+| Lowest / Highest string | Which strings may be used. A note no allowed string can reach still plays on the nearest one |
+| Open strings | Always use an open string when the note has one |
+| Hammer-ons | Overlapping notes up to 4 semitones apart slur (hammer-on / pull-off) instead of re-plucking |
+| Vel low / Vel high | Squeezes your playing into a velocity range: raise Vel low for a harder, more aggressive attack |
+| Noise | Finger, fret and slap noise |
+| Tone, Blend | The bass's tone knob; J pickup blend (neck to bridge) |
+| Amp | Drive, Bass 80 Hz, Low mid 400 Hz, High mid 1.6 kHz, Treble 5 kHz, Comp, Output |
+
+Sustain pedal, pitch bend (±2 semitones) and all-notes-off work. One note per string, as on a real bass.
+
+## Install (Windows)
+
+1. GitHub > **Actions** > latest **Windows build** run > **Artifacts** > download **FOUNDATION-VST3-Windows**.
+2. Unzip and copy `FOUNDATION.vst3` to `C:\Program Files\Common Files\VST3\`.
+3. Rescan plugins in your DAW. **FOUNDATION-demos** has WAV riffs of every bass and style.
+
+## Building
+
+Same setup as Voice2Lead: Visual Studio with C++ (includes CMake) and Git. Open the folder in Visual Studio,
+or `cmake -S . -B build -A x64` then `cmake --build build --config Release`. JUCE 9.0.6 downloads on first configure.
+Tests: `ctest --test-dir build -C Release`. Demo WAVs: `build\Release\foundation_render.exe <folder>`.
+
+JUCE is used under its free licence; selling FOUNDATION needs a commercial JUCE licence.
