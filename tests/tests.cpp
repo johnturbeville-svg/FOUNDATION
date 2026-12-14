@@ -1,0 +1,173 @@
+// Offline checks of the bass engine. Run: build/foundation_tests
+#include "../dsp/Amp.h"
+#include "../dsp/Engine.h"
+#include <cstdio>
+#include <vector>
+
+using namespace fdn;
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { ++fails; std::printf("FAIL %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+static std::vector<float> render(Engine& e, double sr, double sec) {
+    std::vector<float> y(size_t(sr * sec));
+    for (size_t i = 0; i < y.size(); i += 256) e.render(y.data() + i, int(std::min<size_t>(256, y.size() - i)));
+    return y;
+}
+static std::vector<float> note(int bass, Artic a, int midi, int vel, double sr = 48000, double sec = 2, FretSettings fs = {}) {
+    Engine e; e.prepare(sr);
+    EngineSettings s; s.bass = bass; s.artic = a; s.fret = fs; s.noise = 0; e.setSettings(s);
+    e.noteOn(midi, vel);
+    return render(e, sr, sec);
+}
+static float rms(const std::vector<float>& y, double sr, double t0, double t1) {
+    double s = 0; size_t a = size_t(t0 * sr), b = std::min(y.size(), size_t(t1 * sr));
+    for (size_t i = a; i < b; ++i) s += y[i] * y[i];
+    return float(std::sqrt(s / std::max<size_t>(1, b - a)));
+}
+static float db(float x) { return 20 * std::log10(std::max(x, 1e-12f)); }
+// Pitch by normalised autocorrelation around the expected period, parabolic refined.
+static float pitchHz(const std::vector<float>& y, double sr, float expectHz, double t0 = 0.5) {
+    size_t a = size_t(t0 * sr), N = size_t(0.5 * sr);
+    int lo = int(sr / (expectHz * 1.06)), hi = int(sr / (expectHz / 1.06));
+    std::vector<double> r(hi + 2);
+    for (int L = lo - 1; L <= hi + 1; ++L) { double s = 0, e1 = 0, e2 = 0; for (size_t i = a; i < a + N; ++i) { s += y[i] * y[i + L]; e1 += y[i] * y[i]; e2 += y[i + L] * y[i + L]; } r[L] = s / std::sqrt(e1 * e2 + 1e-30); }
+    int best = lo; for (int L = lo; L <= hi; ++L) if (r[L] > r[best]) best = L;
+    double d = r[best - 1] - 2 * r[best] + r[best + 1], off = d != 0 ? 0.5 * (r[best - 1] - r[best + 1]) / d : 0;
+    return float(sr / (best + off));
+}
+// Spectral centroid of a window (Hann, direct DFT up to 8 kHz).
+static float centroid(const std::vector<float>& y, double sr, double t0, double len = 0.25) {
+    size_t a = size_t(t0 * sr), N = size_t(len * sr); double num = 0, den = 0;
+    for (double f = 40; f < 8000; f += 20) {
+        double re = 0, im = 0, w = 2 * 3.14159265358979 * f / sr;
+        for (size_t i = 0; i < N; ++i) { double h = 0.5 - 0.5 * std::cos(2 * 3.14159265358979 * i / N); re += h * y[a + i] * std::cos(w * i); im += h * y[a + i] * std::sin(w * i); }
+        double m = std::sqrt(re * re + im * im); num += f * m; den += m;
+    }
+    return float(num / den);
+}
+static float band(const std::vector<float>& y, double sr, double t0, double f1, double f2) {
+    Biquad b[4]; for (auto& q : b) q.set(1, sr, std::sqrt(f1 * f2), std::sqrt(f1 * f2) / (f2 - f1)); // steep skirts: lows must not leak in
+    std::vector<float> z(y.size()); for (size_t i = 0; i < y.size(); ++i) { float v = y[i]; for (auto& q : b) v = q.process(v); z[i] = v; }
+    return rms(z, sr, t0, t0 + 0.2);
+}
+static float cents(float a, float b) { return 1200 * std::log2(a / b); }
+
+int main() {
+    // Fretboard: the hand window decides the string, as a bass player would.
+    {
+        const BassModel& m = model(P74);
+        FretSettings fs; FretChoice c;
+        c = chooseFret(40, m, fs, 0); CHECK(c.string == 2 && c.fret == 2, "pos0 E2 -> D2 got %d/%d", c.string, c.fret);
+        fs.position = 5; c = chooseFret(40, m, fs, 0); CHECK(c.string == 1 && c.fret == 7, "pos5 E2 -> A7 got %d/%d", c.string, c.fret);
+        fs.position = 10; c = chooseFret(40, m, fs, 0); CHECK(c.string == 0 && c.fret == 12, "pos10 E2 -> E12 got %d/%d", c.string, c.fret);
+        fs.position = 5; c = chooseFret(38, m, fs, 0); CHECK(c.string == 1 && c.fret == 5, "pos5 D2 -> A5 got %d/%d", c.string, c.fret);
+        fs.openStrings = true; c = chooseFret(38, m, fs, 0); CHECK(c.string == 2 && c.fret == 0, "open D2 -> D0 got %d/%d", c.string, c.fret);
+        fs.openStrings = false; c = chooseFret(40, m, fs, 1u << 1); CHECK(c.string != 1, "busy A avoided got %d", c.string);
+        fs.lowString = 3; fs.highString = 4; fs.position = 0; c = chooseFret(28, m, fs, 0); CHECK(c.string == 0 && c.fret == 0, "E1 outside D-G still plays on E");
+        c = chooseFret(90, m, fs, 0); CHECK(c.string == 3 && c.fret == 90 - 43, "above range still plays");
+        FretSettings f5; c = chooseFret(23, model(Five), f5, 0); CHECK(c.string == 0 && c.fret == 0, "5-string low B");
+    }
+    // Pitch: in tune across the neck, articulations and sample rates.
+    for (int midi : {23, 28, 33, 40, 45, 55, 67}) {
+        int b = midi < 28 ? Five : P74;
+        auto y = note(b, Artic::Finger, midi, 100);
+        float hz = pitchHz(y, 48000, midiToHz(float(midi)));
+        CHECK(std::fabs(cents(hz, midiToHz(float(midi)))) < 3, "pitch midi %d off by %.1f cents", midi, cents(hz, midiToHz(float(midi))));
+    }
+    for (Artic a : {Artic::Pick, Artic::Slap, Artic::Mute}) {
+        auto y = note(J69, a, 33, 100, 48000, 1.2);
+        float hz = pitchHz(y, 48000, 55, 0.4);
+        CHECK(std::fabs(cents(hz, 55)) < 4, "artic %d pitch off %.1f", int(a), cents(hz, 55));
+    }
+    {
+        auto a = note(P74, Artic::Finger, 33, 100, 44100, 4.5), b = note(P74, Artic::Finger, 33, 100, 96000, 4.5);
+        CHECK(std::fabs(cents(pitchHz(a, 44100, 55), pitchHz(b, 96000, 55))) < 3, "sample rate changes pitch");
+        float da = db(rms(a, 44100, 4, 4.3)) - db(rms(a, 44100, 0.05, 0.3)), dbb = db(rms(b, 96000, 4, 4.3)) - db(rms(b, 96000, 0.05, 0.3));
+        CHECK(std::fabs(da - dbb) < 2, "sample rate changes sustain %.1f vs %.1f", da, dbb);
+    }
+    // Sustain: an open E on the '74 P still rings clearly after 4 s.
+    {
+        auto y = note(P74, Artic::Finger, 28, 100, 48000, 5);
+        float d = db(rms(y, 48000, 4, 4.3)) - db(rms(y, 48000, 0.05, 0.3));
+        CHECK(d > -30 && d < -12, "open E sustain at 4 s = %.1f dB", d);
+        float peak = 0; for (float v : y) peak = std::max(peak, std::fabs(v));
+        CHECK(peak > 0.05f && peak < 1.0f, "level %.3f", peak);
+    }
+    // Articulations: mute is short; brightness order mute < finger < pick < pop.
+    {
+        auto mu = note(P74, Artic::Mute, 33, 100), fi = note(P74, Artic::Finger, 33, 100), pk = note(P74, Artic::Pick, 33, 100);
+        auto po = note(P74, Artic::Slap, 50, 100), fi50 = note(P74, Artic::Finger, 50, 100);
+        CHECK(db(rms(mu, 48000, 0.8, 0.9)) - db(rms(mu, 48000, 0.02, 0.12)) < -30, "mute too long");
+        float cm = centroid(mu, 48000, 0.02), cf = centroid(fi, 48000, 0.02), cp = centroid(pk, 48000, 0.02);
+        CHECK(cm < cf && cf < cp, "brightness mute %.0f finger %.0f pick %.0f", cm, cf, cp);
+        CHECK(centroid(po, 48000, 0.02) > centroid(fi50, 48000, 0.02), "pop not brighter than finger");
+        auto soft = note(P74, Artic::Finger, 33, 40);
+        CHECK(centroid(fi, 48000, 0.02) > centroid(soft, 48000, 0.02), "velocity does not brighten");
+    }
+    // The five basses sound different: bridge pickup brightest, flats lose treble fastest.
+    {
+        float cj = centroid(note(J69, Artic::Finger, 33, 100), 48000, 0.05), cb = centroid(note(JBridge, Artic::Finger, 33, 100), 48000, 0.05);
+        float cpz = centroid(note(P74, Artic::Finger, 33, 100), 48000, 0.05);
+        CHECK(cb > cj && cj > cpz, "centroid JBridge %.0f J %.0f P %.0f", cb, cj, cpz);
+        auto p = note(P74, Artic::Finger, 33, 100), f = note(FlatP, Artic::Finger, 33, 100);
+        float rp = db(band(p, 48000, 1.0, 2000, 4000)) - db(rms(p, 48000, 1.0, 1.2)), rf = db(band(f, 48000, 1.0, 2000, 4000)) - db(rms(f, 48000, 1.0, 1.2));
+        CHECK(rf < rp - 6, "flats treble at 1 s %.1f vs rounds %.1f", rf, rp);
+    }
+    // Engine behaviour.
+    {
+        double sr = 48000;
+        Engine e; e.prepare(sr); EngineSettings s; s.legato = false; e.setSettings(s);
+        // Fast repeats on one string: no clicks.
+        std::vector<float> y; std::vector<float> blk(int(sr * 0.03));
+        for (int k = 0; k < 16; ++k) { e.noteOn(33, 110); e.render(blk.data(), int(blk.size())); y.insert(y.end(), blk.begin(), blk.end()); e.noteOff(33); }
+        float jump = 0; for (size_t i = 1; i < y.size(); ++i) jump = std::max(jump, std::fabs(y[i] - y[i - 1]));
+        float pk = 0; for (float v : y) pk = std::max(pk, std::fabs(v));
+        CHECK(jump < 0.35f * pk, "retrigger click: jump %.3f peak %.3f", jump, pk);
+        // Key switch makes no sound and changes articulation.
+        Engine k; k.prepare(sr); k.setSettings(s); k.noteOn(kKeySwitchLo + 2, 100);
+        CHECK(rms(render(k, sr, 0.2), sr, 0, 0.2) == 0 && k.currentArtic() == Artic::Slap, "key switch");
+        // Sustain pedal holds; release and all-notes-off stop.
+        Engine p; p.prepare(sr); p.setSettings(s);
+        p.sustainPedal(true); p.noteOn(40, 100); render(p, sr, 0.1); p.noteOff(40);
+        auto held = render(p, sr, 1.0); CHECK(db(rms(held, sr, 0.8, 1.0)) > -40, "pedal did not hold");
+        p.sustainPedal(false); auto gone = render(p, sr, 1.0); CHECK(db(rms(gone, sr, 0.8, 1.0)) < -70, "pedal up did not release");
+        p.noteOn(40, 100); render(p, sr, 0.2); p.allNotesOff(); auto off = render(p, sr, 0.5); CHECK(db(rms(off, sr, 0.3, 0.5)) < -70, "all notes off");
+        // One note per string: with only the A string allowed, F2 after E2 cuts E2.
+        Engine o; o.prepare(sr); EngineSettings s5 = s; s5.fret.position = 5; s5.fret.lowString = s5.fret.highString = 2; o.setSettings(s5);
+        o.noteOn(40, 100); render(o, sr, 0.2); o.noteOn(41, 100); auto two = render(o, sr, 1.0);
+        float hz = pitchHz(two, sr, midiToHz(41), 0.3); CHECK(std::fabs(cents(hz, midiToHz(41))) < 5, "one note per string: %.1f Hz", hz);
+        // Hammer-on: legato changes pitch without a new pluck.
+        Engine h; h.prepare(sr); EngineSettings sl = s; sl.legato = true; h.setSettings(sl);
+        h.noteOn(33, 100); render(h, sr, 0.3); h.noteOn(35, 100); auto ham = render(h, sr, 1.0);
+        CHECK(std::fabs(cents(pitchHz(ham, sr, midiToHz(35), 0.2), midiToHz(35))) < 5, "hammer-on pitch");
+        h.noteOff(35); auto pull = render(h, sr, 1.0);
+        CHECK(std::fabs(cents(pitchHz(pull, sr, 55, 0.2), 55)) < 5, "pull-off pitch");
+        // Same output for any block size.
+        Engine a1, a2; a1.prepare(sr); a2.prepare(sr); a1.setSettings(s); a2.setSettings(s);
+        a1.noteOn(45, 100); a2.noteOn(45, 100);
+        std::vector<float> o1(4800), o2(4800);
+        for (int i = 0; i < 4800; ++i) a1.render(&o1[i], 1);
+        a2.render(o2.data(), 4800);
+        float md = 0; for (int i = 0; i < 4800; ++i) md = std::max(md, std::fabs(o1[i] - o2[i])); CHECK(md < 1e-6f, "block size changes output");
+        // Long, loud, everything at once: finite and bounded.
+        Engine z; z.prepare(96000); EngineSettings sz = s; sz.artic = Artic::Slap; z.setSettings(sz);
+        for (int m2 : {28, 33, 38, 43, 50}) z.noteOn(m2, 127);
+        auto big = render(z, 96000, 3); bool fin = true; float zp = 0;
+        for (float v : big) { fin &= std::isfinite(v); zp = std::max(zp, std::fabs(v)); }
+        CHECK(fin && zp < 4, "unbounded or NaN: peak %.2f", zp);
+    }
+    // Amp: transparent at defaults, EQ boosts, drive stays bounded.
+    {
+        double sr = 48000; auto sine = [&](float hz, float a) { std::vector<float> v(48000); for (int i = 0; i < 48000; ++i) v[i] = a * std::sin(2 * kPi * hz * i / float(sr)); return v; };
+        Amp amp; amp.prepare(sr); AmpSettings st; st.comp = 0; amp.set(st);
+        auto v = sine(110, 0.3f); amp.process(v.data(), 48000);
+        CHECK(std::fabs(db(rms(v, sr, 0.5, 1)) - db(0.3f / std::sqrt(2.0f))) < 0.5, "amp not transparent");
+        Amp a2; a2.prepare(sr); st.lowDb = 6; a2.set(st); auto l = sine(60, 0.1f); a2.process(l.data(), 48000);
+        float g = db(rms(l, sr, 0.5, 1)) - db(0.1f / std::sqrt(2.0f)); CHECK(g > 4.5 && g < 6.5, "low shelf %.1f", g);
+        Amp a3; a3.prepare(sr); AmpSettings sd; sd.driveDb = 24; sd.comp = 1; a3.set(sd); auto d = sine(55, 1); a3.process(d.data(), 48000);
+        float p = 0; bool fin = true; for (float x : d) { p = std::max(p, std::fabs(x)); fin &= std::isfinite(x); }
+        CHECK(fin && p < 2.0f, "drive peak %.2f", p);
+    }
+    std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+    return fails ? 1 : 0;
+}
