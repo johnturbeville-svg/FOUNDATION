@@ -4,7 +4,7 @@
 using namespace juce;
 
 namespace col { // neck colours; everything else is the VR.FX house style
-const Colour wood{0xff2e2219}, window{vrfx::ledOn};
+const Colour maple{0xffdcab62}, mapleDark{0xffc08a45}, nut{0xfff3ecdc}, fret{0xff8c9298}, steel{0xff2b3036}, dot{0xff17130f}, window{0xff1f8a4c};
 }
 
 static float fretX(Rectangle<float> r, float f) { // real fret spacing
@@ -23,19 +23,20 @@ void Fretboard::paint(Graphics& g) {
     auto all = getLocalBounds().toFloat();
     auto names = all.removeFromLeft(34);
     auto neck = all.reduced(0, 4);
-    g.setColour(col::wood); g.fillRoundedRectangle(neck, 4);
+    g.setGradientFill(ColourGradient(col::maple, 0, neck.getY(), col::mapleDark, 0, neck.getBottom(), false)); // roasted maple, darker at the edges
+    g.fillRoundedRectangle(neck, 4);
     // hand window
     float x0 = pos == 0 ? neck.getX() : fretX(neck, pos - 1.0f), x1 = fretX(neck, pos + 4.0f);
-    g.setColour(col::window.withAlpha(0.28f)); g.fillRect(x0, neck.getY(), x1 - x0, neck.getHeight());
+    g.setColour(vrfx::ledOn.withAlpha(0.30f)); g.fillRect(x0, neck.getY(), x1 - x0, neck.getHeight());
     g.setColour(col::window); g.drawRect(x0, neck.getY(), x1 - x0, neck.getHeight(), 2.0f);
     // frets and inlays
     for (int f = 0; f <= 24; ++f) {
         float x = fretX(neck, float(f));
-        g.setColour(f == 0 ? vrfx::textOnGlass : vrfx::textOnGlass.withAlpha(0.75f).withAlpha(0.55f));
+        g.setColour(f == 0 ? col::nut : col::fret);
         g.fillRect(x - (f == 0 ? 2.5f : 1.0f), neck.getY(), f == 0 ? 5.0f : 2.0f, neck.getHeight());
         if (f == 3 || f == 5 || f == 7 || f == 9 || f == 12 || f == 15 || f == 17 || f == 19 || f == 21 || f == 24) {
             float cx = (fretX(neck, f - 1.0f) + x) / 2, cy = neck.getCentreY();
-            g.setColour(vrfx::textOnGlass.withAlpha(0.35f));
+            g.setColour(col::dot); // black dots, as on a maple board
             if (f % 12 == 0) { g.fillEllipse(cx - 4, cy - neck.getHeight() * 0.25f - 4, 8, 8); g.fillEllipse(cx - 4, cy + neck.getHeight() * 0.25f - 4, 8, 8); }
             else g.fillEllipse(cx - 4, cy - 4, 8, 8);
         }
@@ -46,8 +47,9 @@ void Fretboard::paint(Graphics& g) {
         int row = m.numStrings - 1 - s;
         float y = neck.getY() + neck.getHeight() * (row + 0.5f) / m.numStrings;
         bool use = s >= lo && s <= hi;
-        g.setColour(use ? vrfx::textOnGlass : vrfx::textOnGlass.withAlpha(0.75f).withAlpha(0.3f));
+        g.setColour(use ? col::steel : col::steel.withAlpha(0.25f));
         g.fillRect(neck.getX(), y - (1.0f + 0.4f * (m.numStrings - row)) / 2, neck.getWidth(), 1.0f + 0.4f * (m.numStrings - row));
+        g.setColour(use ? vrfx::textOnGlass : vrfx::textOnGlass.withAlpha(0.45f));
         g.setFont(FontOptions(16.0f, Font::bold));
         g.drawText(nm[m.numStrings == 5 ? s : s + 1], names.withY(y - 10).withHeight(20), Justification::centred);
         if (use && fs.openStrings) { g.setColour(col::window); g.drawEllipse(neck.getX() + 5, y - 6, 12, 12, 2.5f); }
