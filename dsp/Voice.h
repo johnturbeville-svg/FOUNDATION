@@ -198,8 +198,9 @@ private:
     double spos = 0, rpos = -1, step = 1;
     float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0;
     float synthEnv = 0, synthDecay = 0;
+    float clankMix = 0, clankT = 1, clankDecay = 0, glide = 0, glideMul = 0;
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0; int ctl = 0;
-    Biquad sEq[2]; int nEq = 0;
+    Biquad sEq[3]; int nEq = 0;
 
     float t60Mul(float sec) const { return std::pow(10.0f, -3.0f / (std::max(sec, 0.003f) * float(sr))); }
     static float hermite(const Sample& s, double pos) {
@@ -222,7 +223,8 @@ private:
             case Artic::Pick: set = SampleSet::Pick; break;
             case Artic::Mute: set = SampleSet::Mute; break;
             case Artic::Dead: set = SampleSet::Dead; break;
-            case Artic::Slap: case Artic::Pop: pickVel = 127; break; // slap = hardest finger hit + synthesized strike
+            case Artic::Slap: pickVel = 127; break;                        // thumb: the hardest finger hit, slammed into the frets
+            case Artic::Pop: set = SampleSet::Pick; pickVel = 127; break; // pop: the hardest bridge-pickup pluck, snapped into the frets
             default: break;
         }
         smp = np.bank->find(set, note, pickVel, np.seed);
@@ -236,11 +238,21 @@ private:
         loopMul = std::pow(10.0f, smp->decayDbPerSec * float(step / smp->rate) / 20.0f);
         lpZ = 0; darkT = 0; ctl = 0; lpC = 1;
         setFretTone();
+        clankMix = 0; glide = 0;
         if (artic == Artic::Slap || artic == Artic::Pop) {
-            // the recording gives the body; the waveguide gives the thumb/pop strike for the first ~80 ms
-            synthEnv = artic == Artic::Pop ? 0.6f : 0.45f; synthDecay = std::exp(-1.0f / float(0.08 * sr));
-            sEq[0].set(2, sr, 550, 0.8, -6); sEq[1].set(4, sr, 2200, 0.7, artic == Artic::Pop ? 10 : 8); nEq = 2;
-            smpGain *= 0.55f + 0.2f * vel;
+            // Everything comes from the real string: the hit drives it into the frets (one-sided clipping = the metallic
+            // clank, harder on pops), a hard hit goes sharp for a moment, and the slap "smile" EQ scoops the mids.
+            bool pop = artic == Artic::Pop;
+            float pk = 1e-4f;
+            for (int i = 0, n = std::min(int(smp->pcm.size()), int(0.05 * smp->rate)); i < n; ++i) pk = std::max(pk, std::fabs(smp->at(i)));
+            clankT = pk * smpGain * (pop ? 0.25f : 0.35f) * (1.3f - 0.5f * vel);
+            clankMix = 1; clankDecay = std::exp(-1.0f / float((pop ? 0.05 : 0.09) * sr));
+            glide = (pop ? 0.25f : 0.12f) * vel; glideMul = std::exp(-1.0f / float(0.03 * sr));
+            sEq[0].set(3, sr, 90, 0.7, pop ? 1 : 3);
+            sEq[1].set(2, sr, 500, 0.8, pop ? -5 : -6);
+            sEq[2].set(4, sr, 2000, 0.7, pop ? 6 : 7); nEq = 3;
+            smpGain *= pop ? 0.72f + 0.3f * vel : 0.62f + 0.25f * vel;
+            burstEnv = 0; // no synthesized noise: the clank is the string itself
         } else if (artic == Artic::Mute) {
             sEq[0].set(0, sr, 1100, 0.7); nEq = 1; smpRel = t60Mul(0.7f); smpGain *= 1.3f;
         } else {
@@ -252,6 +264,10 @@ private:
     float sampleTick() {
         float out = 0;
         if (smpEnv > 1e-6f && smp) {
+            if (glide > 1e-4f) { // hard hits start sharp and settle (string tension)
+                glide *= glideMul;
+                step = std::exp2((curSemi + glide) / 12.0) * smp->rate / sr;
+            }
             if (curSemi != tgtSemi) { // legato / bend: glide over ~4 ms
                 curSemi += (tgtSemi - curSemi) * (1 - std::exp(-1.0f / float(0.004 * sr)));
                 if (std::fabs(tgtSemi - curSemi) < 1e-4f) curSemi = tgtSemi;
@@ -267,6 +283,11 @@ private:
             } else if (spos >= len) { smpEnv = 0; }
             float x = hermite(*smp, spos) * smpGain;
             spos += step;
+            if (clankMix > 1e-3f) { // the string slapping the frets
+                float y = x > clankT ? clankT + (x - clankT) * 0.1f : x < -1.6f * clankT ? -1.6f * clankT + (x + 1.6f * clankT) * 0.3f : x;
+                x += clankMix * (y - x) * 1.6f; // a little past plain clipping: more bite
+                clankMix *= clankDecay;
+            }
             for (int k = 0; k < nEq; ++k) x = sEq[k].process(x);
             lpZ += std::min(lpC, fretC) * (x - lpZ);
             out = lpZ * smpEnv * loopLev;

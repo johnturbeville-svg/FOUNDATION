@@ -101,7 +101,9 @@ public:
     // Mono out. Adds into nothing: writes n samples.
     void render(float* out, int n) {
         const BassModel& m = model(set.bass);
-        if (set.tone != lastTone || set.bass != lastBass || set.blend != lastBlend) {
+        bool slapping = artic == Artic::Slap; // slap players open the tone up: keep the clank
+        if (set.tone != lastTone || set.bass != lastBass || set.blend != lastBlend || slapping != lastSlap) {
+            lastSlap = slapping;
             lastTone = set.tone; lastBass = set.bass; lastBlend = set.blend;
             float t = set.tone;
             coil.set(0, sr, m.coilHz * (0.3f + 0.7f * t), 0.7f + (m.coilQ - 0.7f) * t);
@@ -111,7 +113,7 @@ public:
             eq[0].set(3, sr, 120, 0.7, vo.lowDb - 6 * bl);
             eq[1].set(2, sr, blendable ? vo.peakHz * (1 + bl) : vo.peakHz, vo.peakQ, vo.peakDb + 4 * bl);
             eq[2].set(4, sr, 2500, 0.7, vo.highDb + 3 * bl);
-            eq[3].set(0, sr, m.coilHz * vo.lpMul * (0.25f + 0.75f * t), 0.6f + 0.3f * t * (m.coilQ - 0.7f));
+            eq[3].set(0, sr, m.coilHz * vo.lpMul * (0.25f + 0.75f * t) * (slapping ? 2.2f : 1.0f), 0.6f + 0.3f * t * (m.coilQ - 0.7f));
         }
         for (int i = 0; i < n; ++i) {
             float s = 0, r = 0;
@@ -133,6 +135,7 @@ private:
     uint32_t seed = 0;
     Biquad coil, eq[4];
     float lastBlend = -1;
+    bool lastSlap = false;
     std::atomic<const SampleBank*> bank{nullptr};
     static constexpr float kSampleGain = 0.5f;
 
