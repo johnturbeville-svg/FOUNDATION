@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "BinaryData.h"
 
 using namespace juce;
 
@@ -56,12 +57,14 @@ void Fretboard::paint(Graphics& g) {
 FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEditor(p), proc(p) {
     setLookAndFeel(&look);
     addAndMakeVisible(logo);
+    photo = ImageCache::getFromMemory(BinaryData::vrfxhhbass_jpg, BinaryData::vrfxhhbass_jpgSize);
     auto& ps = proc.params;
     const char* bassTips[] = {"Split-coil P bass, roundwound strings: deep, punchy, long sustain",
                               "J bass, both pickups: tighter lows, growly mids",
                               "J bass, bridge pickup alone: focused, nasal, cuts through",
                               "P bass with flatwound strings: round, thumpy, vintage",
-                              "5-string with low B: modern, wide, extended range"};
+                              "5-string with low B: modern, wide, extended range",
+                              "The VR.FX bass: two humbuckers, punchy mids, smooth top. Blend picks neck or bridge"};
     for (int i = 0; i < fdn::kNumBasses; ++i) {
         bass[i].setButtonText(fdn::model(i).name); bass[i].setTooltip(bassTips[i]);
         bass[i].onClick = [this, i] { setChoice("bass", i); };
@@ -113,7 +116,7 @@ FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEdito
         k.l.setJustificationType(Justification::centred);
         addAndMakeVisible(k.s); addAndMakeVisible(k.l);
     }
-    setSize(1060, 800);
+    setSize(1340, 800);
     startTimerHz(15);
     timerCallback();
 }
@@ -129,13 +132,21 @@ void FoundationEditor::timerCallback() {
     int b = int(proc.params.getRawParameterValue("bass")->load()), a = proc.shownArtic.load();
     for (int i = 0; i < fdn::kNumBasses; ++i) bass[i].setToggleState(i == b, dontSendNotification);
     for (int i = 0; i < 5; ++i) artic[i].setToggleState(i == (a == int(fdn::Artic::Pop) ? 2 : a), dontSendNotification);
-    knobs[5].s.setEnabled(b == fdn::J69 || b == fdn::Five);
+    knobs[5].s.setEnabled(fdn::model(b).puBridge > 0 && !fdn::model(b).bridgeOnly);
     fretboard.repaint();
+    if (b != shownBass) { shownBass = b; repaint(photoArea); }
 }
 
 void FoundationEditor::paint(Graphics& g) {
     vrfx::fillSatin(g, getLocalBounds());
     const char* titles[] = {"BASS", "STYLE", "NECK", "PLAYING, TONE AND AMP"};
+    vrfx::fillGlass(g, photoArea.toFloat(), 8);
+    auto pic = photoArea.reduced(10).withTrimmedBottom(34);
+    g.setImageResamplingQuality(Graphics::highResamplingQuality);
+    g.drawImage(photo, pic.toFloat(), RectanglePlacement::centred);
+    bool hh = int(proc.params.getRawParameterValue("bass")->load()) == fdn::VrfxHH;
+    g.setColour(hh ? vrfx::ledOn : vrfx::textOnGlass); g.setFont(vrfx::bold(17.0f));
+    g.drawText(hh ? "VR.FX HH  PLAYING" : "VR.FX HH  (click to play)", photoArea.reduced(10).removeFromBottom(28), Justification::centred);
     for (int i = 0; i < 4; ++i) {
         vrfx::fillGlass(g, sections[i].toFloat(), 8);
         g.setColour(vrfx::textOnGlass); g.setFont(vrfx::bold(16.0f));
@@ -147,6 +158,8 @@ void FoundationEditor::resized() {
     auto r = getLocalBounds().reduced(16);
     logo.setBounds(r.removeFromTop(56));
     r.removeFromTop(12);
+    photoArea = r.removeFromLeft(270);
+    r.removeFromLeft(12);
     sections[0] = r.removeFromTop(84); r.removeFromTop(10);
     sections[1] = r.removeFromTop(84); r.removeFromTop(10);
     sections[2] = r.removeFromTop(180); r.removeFromTop(10);
@@ -187,4 +200,8 @@ void FoundationEditor::resized() {
         auto c = line2.removeFromLeft(kw);
         knobs[i].l.setBounds(c.removeFromTop(22)); knobs[i].s.setBounds(c.reduced(4, 2));
     }
+}
+
+void FoundationEditor::mouseUp(const MouseEvent& e) {
+    if (photoArea.contains(e.getPosition())) setChoice("bass", fdn::VrfxHH);
 }

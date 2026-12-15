@@ -80,10 +80,15 @@ public:
         float amp = std::pow(vel, 1.4f) * (artic == Artic::Dead ? 0.35f : artic == Artic::Slap ? 0.6f : 1.0f) * period() / W; // same fundamental at any width; narrow = brighter
         // Plucks set the string's shape (hann); slaps and picks also strike it (doublet = velocity kick, flat top end).
         float strike = artic == Artic::Slap ? 1.3f : artic == Artic::Pop ? 0.6f : artic == Artic::Pick ? 0.35f : artic == Artic::Finger ? 0.12f : 0.0f;
+        // The moment the string slips off the finger/pick is sharp: a short pulse at the end of contact gives roundwound zing.
+        float slip = (artic == Artic::Finger ? 0.10f : artic == Artic::Pick ? 0.22f : artic == Artic::Slap ? 0.15f
+                    : artic == Artic::Pop ? 0.30f : artic == Artic::Mute ? 0.03f : 0.0f) * (0.4f + 0.6f * vel) * var;
+        int Wn = std::max(2, int(0.00009 * sr)), Sn = std::max(0, W - Wn);
         for (int n = 0; n < excLen; ++n) {
             auto hann = [&](int k) { return k >= 0 && k < W ? 0.5f - 0.5f * std::cos(2 * kPi * (k + 0.5f) / W) : 0.0f; };
             auto kick = [&](int k) { return k >= 0 && k < W ? kPi * std::sin(2 * kPi * (k + 0.5f) / W) : 0.0f; };
-            exc[n] = amp * (hann(n) - hann(n - P) + strike * (kick(n) - kick(n - P)));
+            auto snap = [&](int k) { k -= Sn; return k >= 0 && k < Wn ? (0.5f - 0.5f * std::cos(2 * kPi * (k + 0.5f) / Wn)) * float(W) / Wn : 0.0f; };
+            exc[n] = amp * (hann(n) - hann(n - P) + strike * (kick(n) - kick(n - P)) + slip * (snap(n) - snap(n - P)));
         }
         // Fret buzz threshold: hard hits make the string slap the frets.
         buzz = amp * (artic == Artic::Slap ? 0.45f : artic == Artic::Pop ? 0.4f : vel > 0.88f ? 0.7f : 1e9f);
@@ -149,7 +154,9 @@ public:
         integ = integ * integPole + y * integGain;
         hist[hw] = integ;
         auto past = [&](float d) { return hist[(hw - int(d)) & (kLen - 1)]; };
-        float out = blendN * (integ - past(puN)) + blendB * (integ - past(puB));
+        // Each pickup hears the string at its own point; a humbucker hears two points close together and averages them.
+        auto pickup = [&](float d) { return hbG > 0 ? integ - 0.5f * (past(d - hbG) + past(d + hbG)) : integ - past(d); };
+        float out = blendN * pickup(puN) + blendB * pickup(puB);
         hw = (hw + 1) & (kLen - 1);
 
         if (burstEnv > 1e-5f) { out += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; }
@@ -172,7 +179,7 @@ private:
     int w = 0, hw = 0, excPos = 0, excLen = 0;
     float delay = 100, f0 = 100, lossA = 0, lossB = 1, lossZ = 0, apC = 0, buzz = 1e9f;
     float integ = 0, integPole = 0.999f, integGain = 0.01f, env = 0;
-    float puN = 10, puB = 4, blendN = 1, blendB = 0;
+    float puN = 10, puB = 4, hbG = 0, blendN = 1, blendB = 0;
     float glideCents = 0, glideDecay = 0.999f, relT60 = 0.12f;
     float bend = 0, t60Lo = 5, t60Hi = 0.5f;
     Biquad burst; float burstEnv = 0, burstDecay = 0.99f;
@@ -221,6 +228,7 @@ private:
         float L = lenFrac();
         float pn = std::min(m.puNeck[std::min(str, 4)] / L, 0.5f), pb = std::min(m.puBridge / L, 0.5f);
         puN = pn * float(P); puB = pb * float(P);
+        hbG = m.hbGap / L * float(P);
         if (m.puBridge <= 0) { blendN = 1; blendB = 0; }
         else if (m.bridgeOnly) { blendN = 0; blendB = 1.15f; }
         else { blendN = 1 - pickupBlend; blendB = pickupBlend * 1.15f; } // bridge pickup is quieter

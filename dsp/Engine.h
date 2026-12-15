@@ -86,7 +86,7 @@ public:
         if (set.tone != lastTone || set.bass != lastBass) {
             lastTone = set.tone; lastBass = set.bass;
             float t = set.tone;
-            coil.set(0, sr, m.coilHz * (0.28f + 0.72f * t * t), 0.7f + (m.coilQ - 0.7f) * t);
+            coil.set(0, sr, m.coilHz * (0.3f + 0.7f * t), 0.7f + (m.coilQ - 0.7f) * t);
         }
         for (int i = 0; i < n; ++i) {
             float s = 0;

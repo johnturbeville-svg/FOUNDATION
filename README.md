@@ -3,7 +3,7 @@
 Electric bass instrument (VST3 + standalone) for Windows. The basses are physically modelled: each note is a
 vibrating string read by magnetic pickups, so notes sustain like a real bass and nothing is sampled.
 
-**Basses:** '74 P (split coil, roundwounds) · '69 J (both pickups) · J Bridge (bridge pickup solo) · Flat P (flatwounds) · 5-String (low B)
+**Basses:** '74 P (split coil, roundwounds) · '69 J (both pickups) · J Bridge (bridge pickup solo) · Flat P (flatwounds) · 5-String (low B) · VR.FX HH (the VR.FX bass: two humbuckers; click its photo to play it)
 
 **Styles:** Finger · Pick · Slap / Pop (thumb on the low strings, pop on the high ones; velocity 20 or less = ghost note) · Mute · Dead
 

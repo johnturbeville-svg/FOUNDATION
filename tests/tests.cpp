@@ -109,6 +109,11 @@ int main() {
         float cj = centroid(note(J69, Artic::Finger, 33, 100), 48000, 0.05), cb = centroid(note(JBridge, Artic::Finger, 33, 100), 48000, 0.05);
         float cpz = centroid(note(P74, Artic::Finger, 33, 100), 48000, 0.05);
         CHECK(cb > cj && cj > cpz, "centroid JBridge %.0f J %.0f P %.0f", cb, cj, cpz);
+        auto hb = note(VrfxHH, Artic::Finger, 33, 100), js = note(J69, Artic::Finger, 33, 100);
+        float th = db(band(hb, 48000, 0.05, 3000, 6000)) - db(rms(hb, 48000, 0.05, 0.25)), tj = db(band(js, 48000, 0.05, 3000, 6000)) - db(rms(js, 48000, 0.05, 0.25));
+        CHECK(th < tj - 3, "humbuckers should roll off the top: HH %.1f J %.1f dB", th, tj);
+        auto hh = note(VrfxHH, Artic::Finger, 40, 100);
+        CHECK(std::fabs(cents(pitchHz(hh, 48000, midiToHz(40)), midiToHz(40))) < 3, "HH pitch");
         auto p = note(P74, Artic::Finger, 33, 100), f = note(FlatP, Artic::Finger, 33, 100);
         float rp = db(band(p, 48000, 1.0, 2000, 4000)) - db(rms(p, 48000, 1.0, 1.2)), rf = db(band(f, 48000, 1.0, 2000, 4000)) - db(rms(f, 48000, 1.0, 1.2));
         CHECK(rf < rp - 6, "flats treble at 1 s %.1f vs rounds %.1f", rf, rp);

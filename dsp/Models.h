@@ -23,9 +23,10 @@ struct BassModel {
     float t60;           // open low-E sustain in seconds (fundamental)
     float hfRatio;       // treble sustain relative to t60 (low = flatwound)
     float disp;          // string stiffness (inharmonicity)
+    float hbGap = 0;     // humbucker: half the distance between its two coils; 0 = single coil
 };
 
-enum Bass { P74, J69, JBridge, FlatP, Five, kNumBasses };
+enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, kNumBasses };
 
 inline const BassModel& model(int b) {
     // P bass: split coil, E/A half sits nearer the neck than the D/G half.
@@ -35,6 +36,8 @@ inline const BassModel& model(int b) {
         {"J Bridge", 4, {28, 33, 38, 43, 0}, {0.188f, 0.188f, 0.188f, 0.188f, 0}, 0.058f, true, 4100, 1.9f, 10.0f, 0.11f, 0.34f},
         {"Flat P", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 2300, 1.6f, 8.0f, 0.035f, 0.22f},
         {"5-String", 5, {23, 28, 33, 38, 43}, {0.19f, 0.19f, 0.19f, 0.19f, 0.19f}, 0.06f, false, 5200, 1.2f, 12.0f, 0.12f, 0.38f},
+        // The VR.FX bass: Tele-style quilt-top body, two humbuckers (positions measured from the photo), roundwounds.
+        {"VR.FX HH", 4, {28, 33, 38, 43, 0}, {0.19f, 0.19f, 0.19f, 0.19f, 0}, 0.092f, false, 2300, 2.6f, 12.0f, 0.10f, 0.33f, 0.0105f},
     };
     return m[b < 0 || b >= kNumBasses ? 0 : b];
 }

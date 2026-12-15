@@ -17,6 +17,7 @@ public:
     ~FoundationEditor() override { setLookAndFeel(nullptr); }
     void paint(juce::Graphics&) override;
     void resized() override;
+    void mouseUp(const juce::MouseEvent&) override;
 
 private:
     using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -38,7 +39,9 @@ private:
     std::unique_ptr<BA> legatoA, openA, ampA;
     std::unique_ptr<SA> positionA;
     std::unique_ptr<CA> lowA, highA;
-    juce::Rectangle<int> sections[4];
+    juce::Rectangle<int> sections[4], photoArea;
+    juce::Image photo;
+    int shownBass = -1;
 
     void timerCallback() override;
     void setChoice(const char* id, int index);
