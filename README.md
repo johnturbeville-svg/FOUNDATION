@@ -1,7 +1,10 @@
 # FOUNDATION by VR.FX
 
-Electric bass instrument (VST3 + standalone) for Windows. The basses are physically modelled: each note is a
-vibrating string read by magnetic pickups, so notes sustain like a real bass and nothing is sampled.
+Electric bass instrument (VST3 + standalone) for Windows. A hybrid: every note starts from a real recorded bass
+(velocity layers, round robins, release noises); when the recording runs out, a seamless slice of it keeps the note
+ringing with its natural decay. Synthesis does what recordings can't: slap strikes, hammer-ons, slides and bends,
+and the pickup and tone character of each of the six basses. Until the samples load (or if they are missing) a
+physically modelled string plays instead.
 
 **Basses:** '74 P (split coil, roundwounds) · '69 J (both pickups) · J Bridge (bridge pickup solo) · Flat P (flatwounds) · 5-String (low B) · VR.FX HH (the VR.FX bass: two humbuckers; click its photo to play it)
 
@@ -11,6 +14,8 @@ vibrating string read by magnetic pickups, so notes sustain like a real bass and
 
 | Control | What it does |
 |---|---|
+| Preview | Plays a riff with the current bass and style (a slap riff for Slap / Pop). Click again to stop |
+| Click the bass photo | Zooms into a playable neck: click a string at a fret to play it, closer to the string = harder, drag to slide |
 | Key switches | C-1 Finger, C#-1 Pick, D-1 Slap/Pop, D#-1 Mute, E-1 Dead (MIDI notes 12–16; DAWs with middle C = C3) |
 | Position | Where the hand sits on the neck (fret 0–20). Higher = the same notes on thicker strings: darker, rounder |
 | Lowest / Highest string | Which strings may be used. A note no allowed string can reach still plays on the nearest one |
@@ -26,13 +31,20 @@ Sustain pedal, pitch bend (±2 semitones) and all-notes-off work. One note per s
 ## Install (Windows)
 
 1. GitHub > **Actions** > latest **Windows build** run > **Artifacts** > download **FOUNDATION-VST3-Windows**.
-2. Unzip and copy `FOUNDATION.vst3` to `C:\Program Files\Common Files\VST3\`.
+2. Unzip and copy the whole `FOUNDATION.vst3` folder to `C:\Program Files\Common Files\VST3\`
+   (the recorded samples live inside it, in `Contents\Resources\samples`).
 3. Rescan plugins in your DAW. **FOUNDATION-demos** has WAV riffs of every bass and style.
 
 ## Building
 
 Same setup as Voice2Lead: Visual Studio with C++ (includes CMake) and Git. Open the folder in Visual Studio,
 or `cmake -S . -B build -A x64` then `cmake --build build --config Release`. JUCE 9.0.6 downloads on first configure.
-Tests: `ctest --test-dir build -C Release`. Demo WAVs: `build\Release\foundation_render.exe <folder>`.
+The build copies `samples\` into the VST3 bundle and next to the Standalone exe.
+Tests: `ctest --test-dir build -C Release`. Demo WAVs: `build\foundation_render_artefacts\Release\foundation_render.exe <folder> samples`.
+
+## Samples
+
+`samples/` is built by `tools/make_samples.py` from **Black And Blue Basses** by Karoryfer Samples, released as
+CC0 (public domain): https://github.com/sfzinstruments/karoryfer.black-and-blue-basses. See `samples/CREDITS.txt`.
 
 JUCE is used under its free licence; selling FOUNDATION needs a commercial JUCE licence.

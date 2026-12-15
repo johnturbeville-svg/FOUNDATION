@@ -34,7 +34,7 @@ jobs:
       - name: Render demo riffs
         run: |
           mkdir demos
-          build\Release\foundation_render.exe demos
+          build\foundation_render_artefacts\Release\foundation_render.exe demos samples
 
       - uses: actions/upload-artifact@v4
         with:

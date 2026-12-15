@@ -1,0 +1,3 @@
+Samples: Black And Blue Basses by Karoryfer Samples (Drogomir Smolken), CC0 1.0.
+https://github.com/sfzinstruments/karoryfer.black-and-blue-basses
+Trimmed, looped and converted by tools/make_samples.py.

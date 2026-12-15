@@ -1,0 +1,144 @@
+"""Builds FOUNDATION's sample pack from Karoryfer's Black And Blue Basses (CC0).
+
+  python tools/make_samples.py <black-and-blue-basses checkout> samples/
+
+For every kept recording: trim the pre-roll, cut to a few seconds, find a seamless loop slice near the end
+(a whole number of periods, crossfaded, flattened so the loop does not pulse), measure the natural decay
+rate, and write 16-bit FLAC plus one line in samples/manifest.txt. The engine continues the decay and
+darkens the tone while it loops, so notes sustain past the recording.
+Needs numpy and ffmpeg.
+"""
+import os, re, subprocess, sys
+import numpy as np
+
+SR = 44100
+NOTE = {'c': 0, 'c#': 1, 'db': 1, 'd': 2, 'd#': 3, 'eb': 3, 'e': 4, 'f': 5, 'f#': 6, 'gb': 6, 'g': 7, 'g#': 8, 'ab': 8, 'a': 9, 'a#': 10, 'bb': 10, 'b': 11}
+# articulation: (folder, file prefix, {dynamic: (vlo, vhi)}, round robins kept, loop?)
+SETS = {
+    'finger': ('darkblack/reg', 'darkblack', {'p': (1, 40), 'mp': (41, 75), 'mf': (76, 105), 'f': (106, 127)}, 2, True),
+    'pick':   ('babyblue/reg', 'babyblue', {'f': (1, 95), 'ff': (96, 127)}, 2, True),
+    'mute':   ('darkblack/stac', 'darkblack', {None: (1, 127)}, 2, False),
+    'dead':   ('darkblack/ghost', 'darkblack', {'p': (1, 60), 'f': (61, 127)}, 2, False),
+    'rel':    ('darkblack/rel', 'darkblack', {None: (1, 127)}, 2, False),
+}
+NAME = re.compile(r'^[a-z]+_([a-g](?:#|b|s)?)(-?\d)(?:_(?:stac|ghost|rel))?(?:_(pp|p|mp|mf|ff|f))?_rr(\d+)\.wav$')
+
+
+def midi_of(name, octave):
+    return 12 * int(octave) + NOTE[name]  # Karoryfer names sound an octave lower than written (b1 = low B = MIDI 23)
+
+
+def read(path):
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
+                         check=True, capture_output=True).stdout
+    return np.frombuffer(raw, np.float32).astype(np.float64)
+
+
+def write_flac(path, x):
+    pcm = (np.clip(x, -1, 1) * 32767).astype('<i2').tobytes()
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(SR), '-ac', '1', '-i', '-',
+                    '-compression_level', '8', path], input=pcm, check=True)
+
+
+def rms_db(x):
+    return 20 * np.log10(np.sqrt(np.mean(x * x)) + 1e-12)
+
+
+def tune_cents(x, f0):
+    """Measured pitch of the recording vs its note, in cents (autocorrelation, 0.3-0.8 s)."""
+    seg = x[int(0.3 * SR):int(0.8 * SR)]
+    if len(seg) < SR // 4:
+        return 0.0
+    P = SR / f0
+    lo, hi = int(P / 1.04), int(P * 1.04) + 2
+    N = len(seg) - hi - 2
+    r = np.array([np.dot(seg[:N], seg[L:L + N]) for L in range(lo - 1, hi + 2)])
+    k = int(np.argmax(r[1:-1])) + 1
+    d = r[k - 1] - 2 * r[k] + r[k + 1]
+    off = 0.5 * (r[k - 1] - r[k + 1]) / d if d != 0 else 0
+    L = lo - 1 + k + off
+    return float(1200 * np.log2((SR / L) / f0))
+
+
+def make_loop(x, f0):
+    """Returns (x, loopStart, loopEnd, decayDbPerSec) with a crossfaded, level-flattened loop at the end."""
+    P = SR / f0
+    end = len(x) - int(2 * P)
+    n = max(2, int(np.ceil(0.09 * SR / P)))             # at least 90 ms of whole periods
+    L = int(round(n * P))
+    w = int(2 * P)
+    ref = x[end - w:end]
+    best, bs = -2, end - L
+    for s in range(end - L - int(P), end - L + int(P)):  # start whose lead-in best matches the loop end
+        c = x[s - w:s]
+        r = np.dot(ref, c) / (np.linalg.norm(ref) * np.linalg.norm(c) + 1e-12)
+        if r > best:
+            best, bs = r, s
+    # natural decay over the last second
+    seg = max(int(P), 1024)
+    t, lv = [], []
+    for k in range(len(x) - SR, len(x) - seg, seg):
+        t.append(k / SR); lv.append(rms_db(x[k:k + seg]))
+    rate = float(np.polyfit(t, lv, 1)[0]) if len(t) > 3 else -6.0
+    rate = min(rate, -0.5)
+    # flatten the loop region so it does not step down every pass (the engine applies the decay instead)
+    xf = min(int(0.03 * SR), bs - w)
+    y = x.copy()
+    idx = np.arange(bs - xf, end)
+    y[idx] *= 10 ** (-rate * (idx - bs) / SR / 20)
+    # crossfade the loop end into the material just before the loop start
+    a = np.linspace(0, 1, xf)
+    y[end - xf:end] = y[end - xf:end] * (1 - a) + y[bs - xf:bs] * a
+    return y[:end], bs, end, rate, best
+
+
+def main(src, out):
+    os.makedirs(out, exist_ok=True)
+    lines = ['# art lokey hikey root vlo vhi rr loopStart loopEnd decayDbPerSec tuneCents file']
+    for art, (folder, prefix, dyns, rrs, loop) in SETS.items():
+        d = os.path.join(src, 'Samples', folder)
+        roots = {}
+        for fn in sorted(os.listdir(d)):
+            m = NAME.match(fn)
+            if not m or not fn.startswith(prefix):
+                continue
+            midi, dyn, rr = midi_of(m.group(1), m.group(2)), m.group(3), int(m.group(4))
+            if dyn not in dyns or rr > rrs:
+                continue
+            roots.setdefault(midi, []).append((dyn, rr, fn))
+        keys = sorted(roots)
+        for i, midi in enumerate(keys):
+            lo = 0 if i == 0 else midi
+            hi = 127 if i == len(keys) - 1 else midi
+            for dyn, rr, fn in roots[midi]:
+                x = read(os.path.join(d, fn))
+                if art != 'rel':  # trim the pre-roll: start 4 ms before the attack
+                    on = int(np.argmax(np.abs(x) > 0.05 * np.abs(x).max()))
+                    x = x[max(0, on - int(0.004 * SR)):]
+                    x[:88] *= np.linspace(0, 1, 88)
+                f0 = 440 * 2 ** ((midi - 69) / 12)
+                tc = tune_cents(x, f0) if art in ('finger', 'pick') else 0.0
+                ls = le = 0; rate = 0.0; q = 1
+                if loop:
+                    keep = 2.6 if midi < 40 else 2.0 if midi < 52 else 1.5
+                    x, ls, le, rate, q = make_loop(x[:int(keep * SR)], f0)
+                else:
+                    x = x[:int(2.0 * SR)]
+                    x[-441:] *= np.linspace(1, 0, 441)
+                name = f'{art}_{midi}_{dyn or "x"}_{rr}.flac'
+                write_flac(os.path.join(out, name), x)
+                vlo, vhi = dyns[dyn]
+                lines.append(f'{art} {lo} {hi} {midi} {vlo} {vhi} {rr} {ls} {le} {rate:.3f} {tc:.1f} {name}')
+                if loop and q < 0.9:
+                    print(f'  note: weak loop match {q:.2f} in {name}')
+        print(art, len(keys), 'notes')
+    with open(os.path.join(out, 'manifest.txt'), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    with open(os.path.join(out, 'CREDITS.txt'), 'w') as f:
+        f.write('Samples: Black And Blue Basses by Karoryfer Samples (Drogomir Smolken), CC0 1.0.\n'
+                'https://github.com/sfzinstruments/karoryfer.black-and-blue-basses\n'
+                'Trimmed, looped and converted by tools/make_samples.py.\n')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1], sys.argv[2])

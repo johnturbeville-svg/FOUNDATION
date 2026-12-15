@@ -1,6 +1,7 @@
 // Offline checks of the bass engine. Run: build/foundation_tests
 #include "../dsp/Amp.h"
 #include "../dsp/Engine.h"
+#include "../plugin/SampleLoader.h"
 #include <cstdio>
 #include <vector>
 
@@ -13,8 +14,9 @@ static std::vector<float> render(Engine& e, double sr, double sec) {
     for (size_t i = 0; i < y.size(); i += 256) e.render(y.data() + i, int(std::min<size_t>(256, y.size() - i)));
     return y;
 }
+static const SampleBank* gBank = nullptr; // set for the hybrid checks
 static std::vector<float> note(int bass, Artic a, int midi, int vel, double sr = 48000, double sec = 2, FretSettings fs = {}) {
-    Engine e; e.prepare(sr);
+    Engine e; e.prepare(sr); e.setSampleBank(gBank);
     EngineSettings s; s.bass = bass; s.artic = a; s.fret = fs; s.noise = 0; e.setSettings(s);
     e.noteOn(midi, vel);
     return render(e, sr, sec);
@@ -52,7 +54,7 @@ static float band(const std::vector<float>& y, double sr, double t0, double f1, 
 }
 static float cents(float a, float b) { return 1200 * std::log2(a / b); }
 
-int main() {
+int main(int argc, char** argv) {
     // Fretboard: the hand window decides the string, as a bass player would.
     {
         const BassModel& m = model(P74);
@@ -172,6 +174,68 @@ int main() {
         Amp a3; a3.prepare(sr); AmpSettings sd; sd.driveDb = 24; sd.comp = 1; a3.set(sd); auto d = sine(55, 1); a3.process(d.data(), 48000);
         float p = 0; bool fin = true; for (float x : d) { p = std::max(p, std::fabs(x)); fin &= std::isfinite(x); }
         CHECK(fin && p < 2.0f, "drive peak %.2f", p);
+    }
+    { // on-screen neck: a forced string plays that exact string and pitch
+        const double sr = 48000;
+        Engine e; e.prepare(sr); EngineSettings s; s.noise = 0; e.setSettings(s);
+        e.noteOn(40, 100, 0); // E string, 12th fret (the chooser alone would pick the open D... or A 7th)
+        auto y = render(e, sr, 1.2);
+        float c = cents(pitchHz(y, sr, midiToHz(40)), midiToHz(40));
+        CHECK(std::fabs(c) < 3, "forced string pitch off %.1f cents", c);
+    }
+    // Hybrid engine: real recordings, looped and repitched. Needs the sample pack: foundation_tests <samples dir>
+    std::unique_ptr<SampleBank> bank;
+    if (argc > 1) bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]));
+    if (!bank) std::printf("hybrid checks skipped (no samples)\n");
+    else {
+        gBank = bank.get();
+        const double sr = 48000;
+        { // layers and round robins
+            auto* a = bank->find(SampleSet::Finger, 40, 20, 0); auto* b = bank->find(SampleSet::Finger, 40, 120, 0);
+            auto* c = bank->find(SampleSet::Finger, 40, 120, 1);
+            CHECK(a && b && c && a->root == 40 && a->vhi <= 40 && b->vlo >= 106 && b != c, "velocity layers / round robin");
+        }
+        for (int midi = 23; midi <= 60; midi += 3)
+            for (Artic a : {Artic::Finger, Artic::Pick}) {
+                auto y = note(P74, a, midi, 100, sr, 1.2);
+                float c = cents(pitchHz(y, sr, midiToHz(float(midi))), midiToHz(float(midi)));
+                CHECK(std::fabs(c) < 12, "sampled pitch midi %d art %d off %.1f cents", midi, int(a), c);
+            }
+        { // sustain continues past the 2.6 s recording, decaying, with no loop clicks
+            auto y = note(J69, Artic::Finger, 28, 100, sr, 7);
+            float a = rms(y, sr, 0.1, 0.4), l1 = rms(y, sr, 3.0, 3.5), l2 = rms(y, sr, 6.0, 6.5);
+            CHECK(db(l1 / a) > -24 && db(l2 / a) > -45 && l2 < l1, "long sustain: %.1f dB at 3 s, %.1f dB at 6 s", db(l1 / a), db(l2 / a));
+            int bad = 0; float worst = 0;
+            const size_t W = size_t(0.005 * sr);
+            std::vector<float> e;
+            for (size_t i = size_t(1.0 * sr); i + W < y.size(); i += W) { double s = 0; for (size_t k = i; k < i + W; ++k) { float d = y[k] - 2 * y[k - 1] + y[k - 2]; s += d * d; } e.push_back(float(s)); }
+            for (size_t i = 2; i + 2 < e.size(); ++i) { float r = e[i] / (0.25f * (e[i - 2] + e[i - 1] + e[i + 1] + e[i + 2]) + 1e-20f); worst = std::max(worst, r); if (r > 6) ++bad; } // raw recordings reach ~3.3x; a seam click was 16000x
+            CHECK(bad == 0, "loop clicks: %d windows, worst %.1fx", bad, worst);
+        }
+        { // hammer-on on a recording: repitched in tune
+            Engine e; e.prepare(sr); e.setSampleBank(gBank); EngineSettings s; s.noise = 0; e.setSettings(s);
+            e.noteOn(33, 100); render(e, sr, 0.3); e.noteOn(35, 100);
+            auto y = render(e, sr, 1.2);
+            float c = cents(pitchHz(y, sr, midiToHz(35), 0.3), midiToHz(35));
+            CHECK(std::fabs(c) < 12, "sampled hammer-on off %.1f cents", c);
+        }
+        { // release: silent soon after note off
+            Engine e; e.prepare(sr); e.setSampleBank(gBank); EngineSettings s; e.setSettings(s);
+            e.noteOn(40, 100); auto a = render(e, sr, 0.5); e.noteOff(40); auto y = render(e, sr, 3);
+            CHECK(db(rms(y, sr, 2.5, 3) / rms(a, sr, 0.1, 0.4)) < -70, "sampled release not silent");
+        }
+        { // the six basses still sound different on the recordings
+            float cP = centroid(note(P74, Artic::Finger, 33, 100, sr, 1), sr, 0.05), cJ = centroid(note(J69, Artic::Finger, 33, 100, sr, 1), sr, 0.05);
+            float cB = centroid(note(JBridge, Artic::Finger, 33, 100, sr, 1), sr, 0.05), cF = centroid(note(FlatP, Artic::Finger, 33, 100, sr, 1), sr, 0.05);
+            CHECK(cB > cJ && cJ > cP && cF < cP, "sampled centroids P %.0f J %.0f JB %.0f Flat %.0f", cP, cJ, cB, cF);
+            std::printf("sampled centroids: P %.0f J %.0f JBridge %.0f Flat %.0f\n", cP, cJ, cB, cF);
+            float sl = centroid(note(P74, Artic::Slap, 33, 110, sr, 1), sr, 0.0, 0.1), fi = centroid(note(P74, Artic::Finger, 33, 110, sr, 1), sr, 0.0, 0.1);
+            CHECK(sl > fi * 1.3f, "slap brighter than finger: %.0f vs %.0f", sl, fi);
+        }
+        { // peak level sane
+            float pk = 0; for (Artic a : {Artic::Finger, Artic::Pick, Artic::Slap, Artic::Pop, Artic::Mute, Artic::Dead}) for (float v : note(P74, a, 28, 127, sr, 0.5)) pk = std::max(pk, std::fabs(v));
+            CHECK(pk > 0.1f && pk < 1.0f, "sampled peak %.2f", pk);
+        }
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

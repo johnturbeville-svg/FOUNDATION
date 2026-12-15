@@ -50,7 +50,7 @@ void drawFocus (juce::Graphics& g, juce::Rectangle<float> r, float corner)
 
 juce::Image vrfxPortrait()
 {
-    return juce::ImageCache::getFromMemory (BinaryData::vrfxportrait_png, BinaryData::vrfxportrait_pngSize);
+    return juce::ImageCache::getFromMemory (BinaryData::vrfxlogo_png, BinaryData::vrfxlogo_pngSize); // VR.FX headphones logo
 }
 
 LogoBar::LogoBar (juce::String name) : portrait (vrfxPortrait()), productName (std::move (name))
@@ -65,15 +65,14 @@ void LogoBar::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     vrfx::fillChrome (g, r, 6.0f);
 
-    // Left: the portrait tile.
-    auto tile = r.removeFromLeft (r.getHeight()).reduced (5.0f);
+    // Left: the neon VR.FX logo on black glass.
+    auto tile = r.removeFromLeft (r.getHeight() * 1.05f).reduced (5.0f);
+    vrfx::fillGlass (g, tile, 6.0f);
     if (portrait.isValid())
     {
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-        g.drawImage (portrait, tile, juce::RectanglePlacement::centred);
+        g.drawImage (portrait, tile.reduced (1.0f), juce::RectanglePlacement::centred);
     }
-    else
-        vrfx::fillGlass (g, tile, 6.0f);
 
     // Product name, embossed into the chrome.
     auto name = r.withTrimmedLeft (10.0f).withWidth (r.getWidth() * 0.5f);
@@ -82,15 +81,6 @@ void LogoBar::paint (juce::Graphics& g)
     g.drawText (productName, name.translated (0.0f, 1.0f), juce::Justification::centredLeft);
     g.setColour (vrfx::textOnChrome);
     g.drawText (productName, name, juce::Justification::centredLeft);
-
-    // Right: "VR.FX" in chrome lettering on black glass.
-    auto glass = getLocalBounds().toFloat().withTrimmedLeft (getWidth() * 0.66f).reduced (6.0f);
-    vrfx::fillGlass (g, glass, 6.0f);
-    juce::ColourGradient letters (juce::Colours::white, 0, glass.getY() + 6, juce::Colour (0xff8d969f), 0, glass.getBottom() - 6, false);
-    letters.addColour (0.55, juce::Colour (0xffb9c1c9));
-    g.setGradientFill (letters);
-    g.setFont (vrfx::bold (glass.getHeight() * 0.8f));
-    g.drawText ("VR.FX", glass, juce::Justification::centred);
 }
 
 VrfxLookAndFeel::VrfxLookAndFeel()

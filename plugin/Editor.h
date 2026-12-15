@@ -11,6 +11,29 @@ private:
     FoundationProcessor& proc;
 };
 
+// The zoomed-in neck: click a string at a fret to play it. Closer to the string = harder hit; drag to slide.
+class PlayNeck : public juce::Component {
+public:
+    explicit PlayNeck(FoundationProcessor& p);
+    void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
+    std::function<void()> onBack;
+    std::function<void(int)> onStyle;
+    void setStyle(int a);
+private:
+    FoundationProcessor& proc;
+    juce::TextButton back{"< Back"}, style[5];
+    juce::Rectangle<float> neck;
+    int curString = -1, curFret = -1, curMidi = -1;
+    struct Hit { int string, fret, vel; };
+    Hit hitAt(juce::Point<float>) const;
+    float stringY(int s, int numStrings) const;
+    void send(const juce::MidiMessage&);
+};
+
 class FoundationEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit FoundationEditor(FoundationProcessor&);
@@ -20,6 +43,8 @@ public:
     void mouseUp(const juce::MouseEvent&) override;
 
 private:
+    void showNeck(bool);
+    static constexpr int kHeader = 120;
     using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
     using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
     using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
@@ -41,6 +66,9 @@ private:
     std::unique_ptr<CA> lowA, highA;
     juce::Rectangle<int> sections[4], photoArea;
     juce::Image photo;
+    juce::TextButton preview{"PREVIEW"};
+    juce::Label sampleStatus;
+    PlayNeck playNeck{proc};
     int shownBass = -1;
 
     void timerCallback() override;

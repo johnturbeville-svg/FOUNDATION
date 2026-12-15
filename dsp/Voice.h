@@ -2,6 +2,7 @@
 // articulation-shaped pulse and read by magnetic pickup position(s).
 #pragma once
 #include "Models.h"
+#include "Samples.h"
 #include <algorithm>
 #include <complex>
 #include <cstring>
@@ -37,6 +38,7 @@ struct NoteParams {
     float vel = 0.8f;      // 0..1 after the velocity range
     float noise = 0.5f;    // finger/fret noise amount 0..1
     uint32_t seed = 1;     // per-note variation (round robin feel)
+    const SampleBank* bank = nullptr; // recordings to play; null = pure waveguide
 };
 
 class Voice {
@@ -101,6 +103,7 @@ public:
         else if (artic == Artic::Dead) startBurst(900, 0.7, 0.25f * nz * vel, 0.03f);
         else                           startBurst(1800, 0.8, 0.04f * nz * vel, 0.010f);
         noiseAmt = nz;
+        startSample(np);
     }
 
     // Hammer-on / pull-off: same string, new fret, no new pluck (just a small tap).
@@ -110,6 +113,7 @@ public:
         retune(bendSemis);
         glideCents = 0;
         startBurst(1500, 0.8, 0.05f * noiseAmt, 0.008f);
+        if (smp) { tgtSemi = float(midi) + bendSemis - smp->root - smp->tuneCents * 0.01f; setFretTone(); }
     }
 
     void release(float releaseSec) {
@@ -118,11 +122,17 @@ public:
         relT60 = releaseSec;
         setSustain(true);
         retune(bend);
+        if (smp) {
+            smpRel = t60Mul(releaseSec);
+            if (relSmp && artic != Artic::Dead) { rpos = 0; relGain = 2.0f * noiseAmt; } // the real string-release noise
+            return;
+        }
         if (fret > 0 && artic != Artic::Dead) startBurst(2600, 2.0, 0.025f * noiseAmt, 0.04f); // finger leaving the string
     }
-    void choke() { relT60 = 0.012f; released = true; setSustain(true); retune(bend); } // another note takes this string
+    void choke() { relT60 = 0.012f; released = true; setSustain(true); retune(bend); smpRel = t60Mul(0.012f); relSmp = nullptr; } // another note takes this string
 
-    void setBend(float semis) { bend = semis; if (active) retune(semis); }
+    void setBend(float semis) { bend = semis; if (active) retune(semis); if (smp) tgtSemi = float(note) + semis - smp->root - smp->tuneCents * 0.01f; }
+    bool isSampled() const { return smp != nullptr; }
 
     bool isActive() const { return active; }
     bool isReleased() const { return released; }
@@ -131,9 +141,24 @@ public:
     int fretNo() const { return fret; }
     uint32_t ageSamples() const { return age; }
 
-    float process() {
-        if (!active) return 0;
+    // synth: waveguide bus (goes through the model's pickup coil); smpOut: recording bus.
+    void process(float& synth, float& smpOut) {
+        if (!active) return;
         ++age;
+        if (smp) {
+            smpOut += sampleTick();
+            if (synthEnv > 1e-4f) { synth += waveguide() * synthEnv; synthEnv *= synthDecay; }
+            else if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; }
+            if (age > uint32_t(sr * 0.02) && smpEnv * loopLev < 1e-5f && rpos < 0) active = false;
+            return;
+        }
+        synth += waveguide();
+        if (age > uint32_t(sr * 0.05) && (released ? env < 1e-5f : env < 1e-6f)) active = false;
+    }
+    float process() { float a = 0, b = 0; process(a, b); return a + b; }
+
+private:
+    float waveguide() {
         // Read the loop with 3rd-order Lagrange interpolation; the attack pitch glide is tension modulation.
         float D = delay * std::exp2(-glideCents * (1.0f / 1200.0f));
         glideCents *= glideDecay;
@@ -161,13 +186,101 @@ public:
 
         if (burstEnv > 1e-5f) { out += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; }
         float a = std::fabs(out); env = a > env ? a : env * 0.9995f;
-        if (age > uint32_t(sr * 0.05) && (released ? env < 1e-5f : env < 1e-6f)) active = false;
         return out;
     }
 
+public:
     float pickupBlend = 0.5f; // 0 = neck, 1 = bridge (J basses)
 
 private:
+    // ---- recording playback (hybrid mode) ----
+    const Sample* smp = nullptr; const Sample* relSmp = nullptr;
+    double spos = 0, rpos = -1, step = 1;
+    float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0;
+    float synthEnv = 0, synthDecay = 0;
+    float lpZ = 0, lpC = 1, fretC = 1, darkT = 0; int ctl = 0;
+    Biquad sEq[2]; int nEq = 0;
+
+    float t60Mul(float sec) const { return std::pow(10.0f, -3.0f / (std::max(sec, 0.003f) * float(sr))); }
+    static float hermite(const Sample& s, double pos) {
+        int i = int(pos); float f = float(pos - i);
+        float xm = s.at(i - 1), x0 = s.at(i), x1 = s.at(i + 1), x2 = s.at(i + 2);
+        float c = 0.5f * (x1 - xm), v = x0 - x1, w = c + v, a = w + v + 0.5f * (x2 - x0), b = w + a;
+        return ((a * f - b) * f + c) * f + x0;
+    }
+    void setFretTone() { // higher up the neck = shorter string = rounder tone
+        float hz = std::max(2500.0f, 16000.0f * std::exp2(-std::max(fret, 0) / 10.0f));
+        fretC = 1 - std::exp(-2 * kPi * hz / float(sr));
+    }
+
+    void startSample(const NoteParams& np) {
+        smp = relSmp = nullptr; rpos = -1; nEq = 0; synthEnv = 0;
+        if (!np.bank || np.bank->empty()) return;
+        int v127 = std::clamp(int(np.vel * 127 + 0.5f), 1, 127);
+        SampleSet set = SampleSet::Finger; int pickVel = v127;
+        switch (artic) {
+            case Artic::Pick: set = SampleSet::Pick; break;
+            case Artic::Mute: set = SampleSet::Mute; break;
+            case Artic::Dead: set = SampleSet::Dead; break;
+            case Artic::Slap: case Artic::Pop: pickVel = 127; break; // slap = hardest finger hit + synthesized strike
+            default: break;
+        }
+        smp = np.bank->find(set, note, pickVel, np.seed);
+        if (!smp) return;
+        relSmp = np.bank->find(SampleSet::Rel, note, 64, np.seed);
+        spos = 0; curSemi = tgtSemi = float(note) + bend - smp->root - smp->tuneCents * 0.01f;
+        step = std::exp2(curSemi / 12.0) * smp->rate / sr;
+        float layer = float(v127) / float(std::max(smp->vhi, 1));
+        smpGain = std::pow(std::min(layer, 1.0f), 0.8f);
+        smpEnv = 1; smpRel = 1; loopLev = 1;
+        loopMul = std::pow(10.0f, smp->decayDbPerSec * float(step / smp->rate) / 20.0f);
+        lpZ = 0; darkT = 0; ctl = 0; lpC = 1;
+        setFretTone();
+        if (artic == Artic::Slap || artic == Artic::Pop) {
+            // the recording gives the body; the waveguide gives the thumb/pop strike for the first ~80 ms
+            synthEnv = artic == Artic::Pop ? 0.6f : 0.45f; synthDecay = std::exp(-1.0f / float(0.08 * sr));
+            sEq[0].set(2, sr, 550, 0.8, -6); sEq[1].set(4, sr, 2200, 0.7, artic == Artic::Pop ? 10 : 8); nEq = 2;
+            smpGain *= 0.55f + 0.2f * vel;
+        } else if (artic == Artic::Mute) {
+            sEq[0].set(0, sr, 1100, 0.7); nEq = 1; smpRel = t60Mul(0.7f); smpGain *= 1.3f;
+        } else {
+            burstEnv = 0; // the recording already has the finger/pick noise
+        }
+        for (int k = 0; k < nEq; ++k) sEq[k].reset();
+    }
+
+    float sampleTick() {
+        float out = 0;
+        if (smpEnv > 1e-6f && smp) {
+            if (curSemi != tgtSemi) { // legato / bend: glide over ~4 ms
+                curSemi += (tgtSemi - curSemi) * (1 - std::exp(-1.0f / float(0.004 * sr)));
+                if (std::fabs(tgtSemi - curSemi) < 1e-4f) curSemi = tgtSemi;
+                step = std::exp2(curSemi / 12.0) * smp->rate / sr;
+            }
+            double len = double(smp->pcm.size());
+            if (smp->loopEnd > smp->loopStart) {
+                if (spos >= smp->loopEnd) spos -= smp->loopEnd - smp->loopStart;
+                if (spos >= smp->loopStart) {
+                    loopLev *= loopMul; // keep the measured decay going past the recording
+                    if ((++ctl & 31) == 0) { darkT += 32.0f / float(sr); lpC = 1 - std::exp(-2 * kPi * std::max(350.0f, 7000.0f * std::exp(-darkT / 1.2f)) / float(sr)); }
+                }
+            } else if (spos >= len) { smpEnv = 0; }
+            float x = hermite(*smp, spos) * smpGain;
+            spos += step;
+            for (int k = 0; k < nEq; ++k) x = sEq[k].process(x);
+            lpZ += std::min(lpC, fretC) * (x - lpZ);
+            out = lpZ * smpEnv * loopLev;
+            if (released) smpEnv *= smpRel;
+            else if (artic == Artic::Mute) smpEnv *= smpRel;
+        }
+        if (rpos >= 0 && relSmp) {
+            out += hermite(*relSmp, rpos) * relGain;
+            rpos += relSmp->rate / sr;
+            if (rpos >= relSmp->pcm.size()) rpos = -1;
+        }
+        return out;
+    }
+
     static constexpr int kExc = 4096, kAp = 4;
     double sr = 48000;
     const BassModel* bass = nullptr;

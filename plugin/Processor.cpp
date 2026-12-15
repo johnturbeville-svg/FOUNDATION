@@ -37,11 +37,19 @@ static AudioProcessorValueTreeState::ParameterLayout layout() {
 
 FoundationProcessor::FoundationProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", AudioChannelSet::stereo(), true)),
-      params(*this, nullptr, "FOUNDATION", layout()) {}
+      params(*this, nullptr, "FOUNDATION", layout()) {
+    // The waveguide plays until the recordings are in memory (a second or two), then the hybrid takes over.
+    loader = std::thread([this] {
+        bank = fdn::sharedSampleBank(&cancelLoad);
+        engine.setSampleBank(bank.get());
+        sampleState = bank ? Ready : Missing;
+    });
+}
 
 void FoundationProcessor::prepareToPlay(double sampleRate, int) {
     engine.prepare(sampleRate);
     amp.prepare(sampleRate);
+    uiNotes.reset(sampleRate);
 }
 
 void FoundationProcessor::pushSettings() {
@@ -63,23 +71,36 @@ void FoundationProcessor::pushSettings() {
     amp.set(as);
 }
 
+FoundationProcessor::~FoundationProcessor() {
+    cancelLoad = true;
+    if (loader.joinable()) loader.join();
+}
+
 void FoundationProcessor::processBlock(AudioBuffer<float>& buf, MidiBuffer& midi) {
     ScopedNoDenormals noDenormals;
     pushSettings();
+    const int n = buf.getNumSamples();
+    uiNotes.removeNextBlockOfMessages(midi, n); // the on-screen neck plays like any MIDI input
+    if (previewToggle.exchange(false)) {
+        if (preview.isPlaying()) { preview.stop(engine); engine.allNotesOff(); }
+        else preview.start(engine.currentArtic() == fdn::Artic::Slap ? fdn::slapRiff() : fdn::grooveRiff(), getSampleRate());
+    }
     float* out = buf.getWritePointer(0);
     int pos = 0;
     for (const auto meta : midi) {
         const auto m = meta.getMessage();
-        int t = jlimit(pos, buf.getNumSamples(), meta.samplePosition);
-        if (t > pos) { engine.render(out + pos, t - pos); pos = t; }
-        if (m.isNoteOn()) engine.noteOn(m.getNoteNumber(), m.getVelocity());
+        int t = jlimit(pos, n, meta.samplePosition);
+        if (t > pos) { preview.render(engine, out + pos, t - pos); pos = t; }
+        const int ch = m.getChannel();
+        if (m.isNoteOn()) engine.noteOn(m.getNoteNumber(), m.getVelocity(), ch >= kStringChannel && ch < kStringChannel + 5 ? ch - kStringChannel : -1);
         else if (m.isNoteOff()) engine.noteOff(m.getNoteNumber());
         else if (m.isSustainPedalOn()) engine.sustainPedal(true);
         else if (m.isSustainPedalOff()) engine.sustainPedal(false);
         else if (m.isAllNotesOff() || m.isAllSoundOff()) engine.allNotesOff();
         else if (m.isPitchWheel()) engine.pitchBend((m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f);
     }
-    if (pos < buf.getNumSamples()) engine.render(out + pos, buf.getNumSamples() - pos);
+    if (pos < n) preview.render(engine, out + pos, n - pos);
+    previewPlaying = preview.isPlaying();
     amp.process(out, buf.getNumSamples());
     for (int c = 1; c < buf.getNumChannels(); ++c) buf.copyFrom(c, 0, buf, 0, 0, buf.getNumSamples());
     shownArtic = int(engine.currentArtic());

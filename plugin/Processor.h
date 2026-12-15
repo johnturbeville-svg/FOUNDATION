@@ -1,11 +1,14 @@
 #pragma once
 #include "../dsp/Amp.h"
-#include "../dsp/Engine.h"
+#include "../dsp/Riffs.h"
+#include "SampleLoader.h"
+#include <thread>
 #include <juce_audio_utils/juce_audio_utils.h>
 
 class FoundationProcessor : public juce::AudioProcessor {
 public:
     FoundationProcessor();
+    ~FoundationProcessor() override;
     void prepareToPlay(double sampleRate, int maxBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout& l) const override {
@@ -30,10 +33,22 @@ public:
 
     juce::AudioProcessorValueTreeState params;
     std::atomic<int> shownArtic{0}; // articulation in use, including key switches, for the UI
+    enum SampleState { Loading, Ready, Missing };
+    std::atomic<int> sampleState{Loading};
+    std::atomic<bool> previewToggle{false}, previewPlaying{false}; // UI sets toggle; audio thread starts/stops the riff
+    // Notes from the on-screen neck. Channel 11 + n plays string n (the model's own string index).
+    juce::MidiMessageCollector uiNotes;
+    static constexpr int kStringChannel = 11;
+    int numStrings() const { return fdn::model(int(p("bass"))).numStrings; }
+    int bassIndex() const { return int(p("bass")); }
 
 private:
     fdn::Engine engine;
     fdn::Amp amp;
+    fdn::RiffPlayer preview;
+    std::shared_ptr<const fdn::SampleBank> bank;
+    std::atomic<bool> cancelLoad{false};
+    std::thread loader;
     void pushSettings();
     float p(const char* id) const { return params.getRawParameterValue(id)->load(); }
 };

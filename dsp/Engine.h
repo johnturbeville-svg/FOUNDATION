@@ -2,6 +2,7 @@
 // sustain pedal, pitch bend, then the pickup coil and tone control.
 #pragma once
 #include "Voice.h"
+#include <atomic>
 
 namespace fdn {
 
@@ -17,6 +18,17 @@ struct EngineSettings {
 constexpr int kKeySwitchLo = 12; // C-1..E-1 (MIDI 12..16): Finger, Pick, Slap/Pop, Mute, Dead
 constexpr Artic kKeySwitch[5] = {Artic::Finger, Artic::Pick, Artic::Slap, Artic::Mute, Artic::Dead};
 
+// How each bass colours the recordings (they are a neck-pickup 5-string for finger, a bridge-pickup bass for pick).
+struct Voicing { float lowDb, peakHz, peakDb, peakQ, highDb, lpMul; };
+constexpr Voicing kVoicing[kNumBasses] = {
+    {+1.5f, 750, +2.0f, 0.9f, -3.0f, 1.3f},  // '74 P: low-mid punch, rolled-off top
+    {+0.0f, 1200, +2.0f, 0.8f, +3.0f, 2.6f}, // '69 J: upper-mid growl, airy
+    {-4.0f, 1400, +4.0f, 0.9f, +2.0f, 2.4f}, // J Bridge: thin and honky
+    {+2.0f, 250, +2.0f, 0.8f, -8.0f, 1.3f},  // Flat P: thump, no zing
+    {+2.5f, 600, -1.5f, 0.7f, +3.0f, 3.0f},  // 5-String: modern, deep and bright
+    {+2.0f, 300, +2.0f, 0.8f, -2.0f, 2.0f},  // VR.FX HH: fat humbucker
+};
+
 class Engine {
 public:
     static constexpr int kVoices = 10; // 2 per string, so a re-plucked string can ring out under the new note
@@ -26,26 +38,32 @@ public:
         for (auto& v : voices) v.prepare(sr);
         for (int i = 0; i < 128; ++i) { voiceOf[i] = -1; held[i] = sustained[i] = false; }
         lastTone = -1;
-        coil.reset();
+        coil.reset(); for (auto& f : eq) f.reset();
     }
     void setSettings(const EngineSettings& s) {
         if (s.artic != set.artic) artic = s.artic; // a moved selector wins over the last key switch
         set = s;
     }
     Artic currentArtic() const { return artic; }
+    // Recordings to play (hybrid mode). Null = pure waveguide. The bank must outlive the engine.
+    void setSampleBank(const SampleBank* b) { bank.store(b); }
+    bool hasSamples() const { return bank.load() != nullptr; }
 
-    void noteOn(int midi, int velocity) {
+    // forceString >= 0 plays that exact string (the on-screen neck); otherwise the fretboard chooser decides.
+    void noteOn(int midi, int velocity, int forceString = -1) {
         if (midi >= kKeySwitchLo && midi < kKeySwitchLo + 5) { artic = kKeySwitch[midi - kKeySwitchLo]; return; }
         held[midi] = true; sustained[midi] = false;
         const BassModel& m = model(set.bass);
         float v = (set.velLo + (set.velHi - set.velLo) * velocity / 127.0f) / 127.0f;
         Artic a = artic == Artic::Slap && velocity <= 20 ? Artic::Dead : artic; // ghost notes in slap
 
-        if (set.legato && a != Artic::Dead && tryLegato(midi, m)) return;
+        if (forceString < 0 && set.legato && a != Artic::Dead && tryLegato(midi, m)) return;
 
         uint32_t busy = 0;
         for (auto& vc : voices) if (vc.isActive() && !vc.isReleased()) busy |= 1u << vc.string();
         FretChoice c = chooseFret(midi, m, set.fret, busy);
+        if (forceString >= 0 && forceString < m.numStrings && midi >= m.open[forceString] && midi <= m.open[forceString] + 24)
+            c = {forceString, midi - m.open[forceString]};
         if (a == Artic::Slap && c.string >= m.numStrings - 2) a = Artic::Pop; // thumb on low strings, pop the high ones
 
         int slot = -1;
@@ -58,7 +76,7 @@ public:
             uint32_t best = 0;
             for (int i = 0; i < kVoices; ++i) if (voices[i].ageSamples() >= best) { best = voices[i].ageSamples(); slot = i; }
         }
-        NoteParams np{a, v, set.noise, ++seed};
+        NoteParams np{a, v, set.noise, ++seed, bank.load()};
         voices[slot].pickupBlend = set.blend;
         voices[slot].pluck(m, c.string, c.fret, midi, bend, np);
         voiceOf[midi] = slot; prevNote[slot] = -1;
@@ -83,15 +101,23 @@ public:
     // Mono out. Adds into nothing: writes n samples.
     void render(float* out, int n) {
         const BassModel& m = model(set.bass);
-        if (set.tone != lastTone || set.bass != lastBass) {
-            lastTone = set.tone; lastBass = set.bass;
+        if (set.tone != lastTone || set.bass != lastBass || set.blend != lastBlend) {
+            lastTone = set.tone; lastBass = set.bass; lastBlend = set.blend;
             float t = set.tone;
             coil.set(0, sr, m.coilHz * (0.3f + 0.7f * t), 0.7f + (m.coilQ - 0.7f) * t);
+            const Voicing& vo = kVoicing[set.bass];
+            bool blendable = m.puBridge > 0 && !m.bridgeOnly; // J-style: more bridge = less low end, more bite
+            float bl = blendable ? set.blend - 0.5f : 0.0f;
+            eq[0].set(3, sr, 120, 0.7, vo.lowDb - 6 * bl);
+            eq[1].set(2, sr, blendable ? vo.peakHz * (1 + bl) : vo.peakHz, vo.peakQ, vo.peakDb + 4 * bl);
+            eq[2].set(4, sr, 2500, 0.7, vo.highDb + 3 * bl);
+            eq[3].set(0, sr, m.coilHz * vo.lpMul * (0.25f + 0.75f * t), 0.6f + 0.3f * t * (m.coilQ - 0.7f));
         }
         for (int i = 0; i < n; ++i) {
-            float s = 0;
-            for (auto& v : voices) s += v.process();
-            out[i] = coil.process(s) * 0.16f;
+            float s = 0, r = 0;
+            for (auto& v : voices) v.process(s, r);
+            for (auto& f : eq) r = f.process(r);
+            out[i] = coil.process(s) * 0.16f + r * kSampleGain;
         }
     }
 
@@ -105,7 +131,10 @@ private:
     float bend = 0, lastTone = -1;
     int lastBass = -1;
     uint32_t seed = 0;
-    Biquad coil;
+    Biquad coil, eq[4];
+    float lastBlend = -1;
+    std::atomic<const SampleBank*> bank{nullptr};
+    static constexpr float kSampleGain = 0.5f;
 
     // A new note 1-4 semitones from a note already ringing on a string becomes a hammer-on / pull-off.
     // Chords (notes within 40 ms of each other) still get their own strings.
