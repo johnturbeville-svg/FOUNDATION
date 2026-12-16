@@ -36,7 +36,6 @@ public:
     Artic currentArtic() const { return artic; }
     // Recordings to play (hybrid mode). Null = pure waveguide. The bank must outlive the engine.
     void setSampleBank(const SampleBank* b) { bank.store(b); }
-    bool hasSamples() const { return bank.load() != nullptr; }
 
     // forceString >= 0 plays that exact string (the on-screen neck); otherwise the fretboard chooser decides.
     void noteOn(int midi, int velocity, int forceString = -1) {

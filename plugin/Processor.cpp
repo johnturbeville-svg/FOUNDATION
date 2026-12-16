@@ -80,6 +80,7 @@ void FoundationProcessor::processBlock(AudioBuffer<float>& buf, MidiBuffer& midi
     ScopedNoDenormals noDenormals;
     pushSettings();
     const int n = buf.getNumSamples();
+    if (n == 0) return; // some hosts send empty blocks; the MIDI collector can't place events in one
     uiNotes.removeNextBlockOfMessages(midi, n); // the on-screen neck plays like any MIDI input
     if (previewToggle.exchange(false)) {
         if (preview.isPlaying()) { preview.stop(engine); engine.allNotesOff(); }

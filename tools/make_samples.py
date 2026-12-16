@@ -95,7 +95,7 @@ def make_loop(x, f0):
     return y[:end], bs, end, rate, best
 
 
-def process(x, midi, loop, gain=1.0):
+def process(x, midi, gain=1.0):
     """Trim, level, loop. Returns (x, loopStart, loopEnd, decayDbPerSec, tuneCents, loopQuality)."""
     x = x * gain
     on = int(np.argmax(np.abs(x) > 0.05 * np.abs(x).max()))
@@ -116,7 +116,7 @@ def pbf(src, out, lines):
     for fn, k, vol in regions:
         midi = int(k)
         gain = 10 ** ((float(vol or 10) - 10) / 20)  # the SFZ's per-note level trims (its default is volume=10)
-        x, ls, le, rate, tc, q = process(read(os.path.join(d, fn)), midi, True, gain)
+        x, ls, le, rate, tc, q = process(read(os.path.join(d, fn)), midi, gain)
         name = f'pfinger_{midi}_x_1.flac'
         write_flac(os.path.join(out, name), x)
         lo = 0 if midi == keys[0] else midi

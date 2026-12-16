@@ -39,7 +39,6 @@ public:
     // Notes from the on-screen neck. Channel 11 + n plays string n (the model's own string index).
     juce::MidiMessageCollector uiNotes;
     static constexpr int kStringChannel = 11;
-    int numStrings() const { return fdn::model(int(p("bass"))).numStrings; }
     int bassIndex() const { return int(p("bass")); }
 
 private:

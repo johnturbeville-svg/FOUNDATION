@@ -48,12 +48,12 @@ void drawFocus (juce::Graphics& g, juce::Rectangle<float> r, float corner)
 }
 } // namespace vrfx
 
-juce::Image vrfxPortrait()
+juce::Image vrfxLogo()
 {
     return juce::ImageCache::getFromMemory (BinaryData::vrfxlogo_png, BinaryData::vrfxlogo_pngSize); // VR.FX headphones logo
 }
 
-LogoBar::LogoBar (juce::String name) : portrait (vrfxPortrait()), productName (std::move (name))
+LogoBar::LogoBar (juce::String name) : logo (vrfxLogo()), productName (std::move (name))
 {
     setComponentID ("logoBar");
     setTitle ("VR.FX " + productName);
@@ -68,10 +68,10 @@ void LogoBar::paint (juce::Graphics& g)
     // Left: the neon VR.FX logo on black glass.
     auto tile = r.removeFromLeft (r.getHeight() * 1.05f).reduced (5.0f);
     vrfx::fillGlass (g, tile, 6.0f);
-    if (portrait.isValid())
+    if (logo.isValid())
     {
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-        g.drawImage (portrait, tile.reduced (1.0f), juce::RectanglePlacement::centred);
+        g.drawImage (logo, tile.reduced (1.0f), juce::RectanglePlacement::centred);
     }
 
     // Product name, embossed into the chrome.

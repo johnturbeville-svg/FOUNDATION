@@ -133,13 +133,11 @@ public:
     void choke() { relT60 = 0.012f; released = true; setSustain(true); retune(bend); smpRel = t60Mul(0.02f); relFade = t60Mul(0.03f); } // another note takes this string
 
     void setBend(float semis) { bend = semis; if (active) retune(semis); if (smp) tgtSemi = float(note) + semis - smp->root - smp->tuneCents * 0.01f; }
-    bool isSampled() const { return smp != nullptr; }
 
     bool isActive() const { return active; }
     bool isReleased() const { return released; }
     int string() const { return str; }
     int midi() const { return note; }
-    int fretNo() const { return fret; }
     uint32_t ageSamples() const { return age; }
 
     // synth: waveguide bus (goes through the model's pickup coil); smpOut: recording bus.
@@ -148,8 +146,7 @@ public:
         ++age;
         if (smp) {
             (pBus ? pOut : smpOut) += sampleTick();
-            if (synthEnv > 1e-4f) { synth += waveguide() * synthEnv; synthEnv *= synthDecay; }
-            else if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; }
+            if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; } // mute/dead thump, hammer-on tap
             if (age > uint32_t(sr * 0.02) && smpEnv * loopLev < 1e-5f && rpos < 0) active = false;
             return;
         }
@@ -198,7 +195,6 @@ private:
     const Sample* smp = nullptr; const Sample* relSmp = nullptr;
     double spos = 0, rpos = -1, step = 1;
     float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0, relFade = 1;
-    float synthEnv = 0, synthDecay = 0;
     float atkMix = 0, atkDecay = 0, atkPunch = 0, glide = 0, glideMul = 0;
     Biquad atkEq; // attack-only tone: brightens a slap/pop strike, tames a pick click
     float u01() { return 0.5f + 0.5f * rng.next(); }
@@ -220,7 +216,7 @@ private:
     }
 
     void startSample(const NoteParams& np) {
-        smp = relSmp = nullptr; rpos = -1; nEq = 0; synthEnv = 0; pBus = false;
+        smp = relSmp = nullptr; rpos = -1; nEq = 0; pBus = false;
         if (!np.bank || np.bank->empty()) return;
         int v127 = std::clamp(int(np.vel * 127 + 0.5f), 1, 127);
         SampleSet set = SampleSet::Finger; int pickVel = v127;
@@ -293,15 +289,14 @@ private:
     float sampleTick() {
         float out = 0;
         if (smpEnv > 1e-6f && smp) {
-            if (glide > 1e-4f) { // hard hits start sharp and settle (string tension)
-                glide *= glideMul;
-                step = std::exp2((curSemi + glide) / 12.0) * smp->rate / sr;
-            }
+            bool moved = glide > 1e-4f; // hard hits start sharp and settle (string tension)
+            if (moved) glide *= glideMul;
             if (curSemi != tgtSemi) { // legato / bend: glide over ~4 ms
                 curSemi += (tgtSemi - curSemi) * (1 - std::exp(-1.0f / float(0.004 * sr)));
                 if (std::fabs(tgtSemi - curSemi) < 1e-4f) curSemi = tgtSemi;
-                step = std::exp2(curSemi / 12.0) * smp->rate / sr;
+                moved = true;
             }
+            if (moved) step = std::exp2((curSemi + glide) / 12.0) * smp->rate / sr;
             double len = double(smp->pcm.size());
             if (smp->loopEnd > smp->loopStart) {
                 if (spos >= smp->loopEnd) spos -= smp->loopEnd - smp->loopStart;

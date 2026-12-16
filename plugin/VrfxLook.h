@@ -14,19 +14,18 @@ void drawFocus (juce::Graphics&, juce::Rectangle<float>, float corner);
 juce::FontOptions bold (float size);
 } // namespace vrfx
 
-/** John's portrait for the logo lockup (invalid if the asset is missing). */
-juce::Image vrfxPortrait();
+/** The VR.FX headphones logo (invalid if the asset is missing). */
+juce::Image vrfxLogo();
 
-/** The "tile bar" lockup: chrome bar, the portrait tile on the left, "VR.FX" on black glass on the right. */
+/** The header bar: chrome, the logo on black glass at the left, then the product name. */
 class LogoBar : public juce::Component
 {
 public:
     explicit LogoBar (juce::String productName);
-    void setPortrait (juce::Image img) { portrait = std::move (img); repaint(); }
     void paint (juce::Graphics&) override;
 
 private:
-    juce::Image portrait;
+    juce::Image logo;
     juce::String productName;
 };
 
