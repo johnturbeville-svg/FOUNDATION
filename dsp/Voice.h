@@ -124,12 +124,13 @@ public:
         retune(bend);
         if (smp) {
             smpRel = t60Mul(releaseSec);
-            if (relSmp && artic != Artic::Dead) { rpos = 0; relGain = 2.0f * noiseAmt; } // the real string-release noise
+            // The real string-release noise: not every note, and never the same level twice (Noise knob sets the amount).
+            if (relSmp && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()); relFade = 1; }
             return;
         }
         if (fret > 0 && artic != Artic::Dead) startBurst(2600, 2.0, 0.025f * noiseAmt, 0.04f); // finger leaving the string
     }
-    void choke() { relT60 = 0.012f; released = true; setSustain(true); retune(bend); smpRel = t60Mul(0.012f); relSmp = nullptr; } // another note takes this string
+    void choke() { relT60 = 0.012f; released = true; setSustain(true); retune(bend); smpRel = t60Mul(0.02f); relFade = t60Mul(0.03f); } // another note takes this string
 
     void setBend(float semis) { bend = semis; if (active) retune(semis); if (smp) tgtSemi = float(note) + semis - smp->root - smp->tuneCents * 0.01f; }
     bool isSampled() const { return smp != nullptr; }
@@ -196,9 +197,11 @@ private:
     // ---- recording playback (hybrid mode) ----
     const Sample* smp = nullptr; const Sample* relSmp = nullptr;
     double spos = 0, rpos = -1, step = 1;
-    float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0;
+    float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0, relFade = 1;
     float synthEnv = 0, synthDecay = 0;
-    float clankMix = 0, clankT = 1, clankDecay = 0, glide = 0, glideMul = 0;
+    float atkMix = 0, atkDecay = 0, atkPunch = 0, glide = 0, glideMul = 0;
+    Biquad atkEq; // attack-only tone: brightens a slap/pop strike, tames a pick click
+    float u01() { return 0.5f + 0.5f * rng.next(); }
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
 
@@ -238,21 +241,25 @@ private:
         loopMul = std::pow(10.0f, smp->decayDbPerSec * float(step / smp->rate) / 20.0f);
         lpZ = 0; darkT = 0; ctl = 0; lpC = 1;
         setFretTone();
-        clankMix = 0; glide = 0;
+        atkMix = 0; atkPunch = 0; glide = 0; atkEq.reset();
+        if (artic == Artic::Pick) {
+            // The pick click is in every recording: cut it by a different amount each note, now and then let one through.
+            float db = u01() < 0.2f ? -1.5f : -(4 + 7 * u01());
+            atkEq.set(4, sr, 3000, 0.7, db * (1.4f - 0.8f * noiseAmt));
+            atkMix = 1; atkDecay = std::exp(-1.0f / float(0.015 * sr));
+        }
         if (artic == Artic::Slap || artic == Artic::Pop) {
-            // Everything comes from the real string: the hit drives it into the frets (one-sided clipping = the metallic
-            // clank, harder on pops), a hard hit goes sharp for a moment, and the slap "smile" EQ scoops the mids.
+            // Everything comes from the real string: the strike brings out its own top end for a few tens of ms
+            // (no distortion), a hard hit goes sharp for a moment, and the slap "smile" EQ scoops the mids.
             bool pop = artic == Artic::Pop;
-            float pk = 1e-4f;
-            for (int i = 0, n = std::min(int(smp->pcm.size()), int(0.05 * smp->rate)); i < n; ++i) pk = std::max(pk, std::fabs(smp->at(i)));
-            clankT = pk * smpGain * (pop ? 0.25f : 0.35f) * (1.3f - 0.5f * vel);
-            clankMix = 1; clankDecay = std::exp(-1.0f / float((pop ? 0.05 : 0.09) * sr));
+            atkEq.set(4, sr, pop ? 2500 : 1800, 0.7, (pop ? 12 : 10) * (0.6f + 0.4f * vel) * (0.9f + 0.2f * u01()));
+            atkMix = 1; atkPunch = pop ? 0.3f : 0.5f; atkDecay = std::exp(-1.0f / float((pop ? 0.035 : 0.06) * sr));
             glide = (pop ? 0.25f : 0.12f) * vel; glideMul = std::exp(-1.0f / float(0.03 * sr));
             sEq[0].set(3, sr, 90, 0.7, pop ? 1 : 3);
             sEq[1].set(2, sr, 500, 0.8, pop ? -5 : -6);
-            sEq[2].set(4, sr, 2000, 0.7, pop ? 6 : 7); nEq = 3;
+            sEq[2].set(4, sr, 2000, 0.7, pop ? 7 : 9); nEq = 3;
             smpGain *= pop ? 0.72f + 0.3f * vel : 0.62f + 0.25f * vel;
-            burstEnv = 0; // no synthesized noise: the clank is the string itself
+            burstEnv = 0; // no synthesized noise
         } else if (artic == Artic::Mute) {
             sEq[0].set(0, sr, 1100, 0.7); nEq = 1; smpRel = t60Mul(0.7f); smpGain *= 1.3f;
         } else {
@@ -283,10 +290,9 @@ private:
             } else if (spos >= len) { smpEnv = 0; }
             float x = hermite(*smp, spos) * smpGain;
             spos += step;
-            if (clankMix > 1e-3f) { // the string slapping the frets
-                float y = x > clankT ? clankT + (x - clankT) * 0.1f : x < -1.6f * clankT ? -1.6f * clankT + (x + 1.6f * clankT) * 0.3f : x;
-                x += clankMix * (y - x) * 1.6f; // a little past plain clipping: more bite
-                clankMix *= clankDecay;
+            if (atkMix > 1e-3f) {
+                x = (x + atkMix * (atkEq.process(x) - x)) * (1 + atkPunch * atkMix);
+                atkMix *= atkDecay;
             }
             for (int k = 0; k < nEq; ++k) x = sEq[k].process(x);
             lpZ += std::min(lpC, fretC) * (x - lpZ);
@@ -295,9 +301,11 @@ private:
             else if (artic == Artic::Mute) smpEnv *= smpRel;
         }
         if (rpos >= 0 && relSmp) {
-            out += hermite(*relSmp, rpos) * relGain;
+            float fadeIn = std::min(1.0f, float(rpos / (0.003 * relSmp->rate))); // the recordings start mid-waveform
+            out += hermite(*relSmp, rpos) * relGain * fadeIn;
+            relGain *= relFade;
             rpos += relSmp->rate / sr;
-            if (rpos >= relSmp->pcm.size()) rpos = -1;
+            if (rpos >= relSmp->pcm.size() || relGain < 1e-6f) rpos = -1;
         }
         return out;
     }
