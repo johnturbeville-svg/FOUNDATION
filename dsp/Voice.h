@@ -202,7 +202,7 @@ private:
     float atkMix = 0, atkDecay = 0, atkPunch = 0, glide = 0, glideMul = 0;
     Biquad atkEq; // attack-only tone: brightens a slap/pop strike, tames a pick click
     float u01() { return 0.5f + 0.5f * rng.next(); }
-    float lpZ = 0, lpC = 1, fretC = 1, darkT = 0; int ctl = 0;
+    float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
 
     float t60Mul(float sec) const { return std::pow(10.0f, -3.0f / (std::max(sec, 0.003f) * float(sr))); }
@@ -240,19 +240,26 @@ private:
         smpEnv = 1; smpRel = 1; loopLev = 1;
         loopMul = std::pow(10.0f, smp->decayDbPerSec * float(step / smp->rate) / 20.0f);
         lpZ = 0; darkT = 0; ctl = 0; lpC = 1;
+        // how fast the treble dies while the note rings on: new steels stay crisp, flats go dull (P bass = 1)
+        float hf = bass->hfRatio / 0.10f;
+        darkHz = 7000.0f * std::sqrt(hf); darkTau = 1.2f * hf;
         setFretTone();
         atkMix = 0; atkPunch = 0; glide = 0; atkEq.reset();
         if (artic == Artic::Pick) {
             // The pick click is in every recording: cut it by a different amount each note, now and then let one through.
             float db = u01() < 0.2f ? -1.5f : -(4 + 7 * u01());
-            atkEq.set(4, sr, 3000, 0.7, db * (1.4f - 0.8f * noiseAmt));
+            atkEq.set(4, sr, 3000, 0.7, db * (1.4f - 0.8f * noiseAmt) + bass->zingDb);
             atkMix = 1; atkDecay = std::exp(-1.0f / float(0.015 * sr));
+        }
+        if (artic == Artic::Finger && bass->zingDb > 0) { // new strings: the attack sparkles for a moment
+            atkEq.set(4, sr, 3200, 0.7, bass->zingDb * (0.5f + 0.5f * vel));
+            atkMix = 1; atkDecay = std::exp(-1.0f / float(0.15 * sr));
         }
         if (artic == Artic::Slap || artic == Artic::Pop) {
             // Everything comes from the real string: the strike brings out its own top end for a few tens of ms
             // (no distortion), a hard hit goes sharp for a moment, and the slap "smile" EQ scoops the mids.
             bool pop = artic == Artic::Pop;
-            atkEq.set(4, sr, pop ? 2500 : 1800, 0.7, (pop ? 12 : 10) * (0.6f + 0.4f * vel) * (0.9f + 0.2f * u01()));
+            atkEq.set(4, sr, pop ? 2500 : 1800, 0.7, (pop ? 12 : 10) * (0.6f + 0.4f * vel) * (0.9f + 0.2f * u01()) + bass->zingDb * 0.5f);
             atkMix = 1; atkPunch = pop ? 0.3f : 0.5f; atkDecay = std::exp(-1.0f / float((pop ? 0.035 : 0.06) * sr));
             glide = (pop ? 0.25f : 0.12f) * vel; glideMul = std::exp(-1.0f / float(0.03 * sr));
             sEq[0].set(3, sr, 90, 0.7, pop ? 1 : 3);
@@ -285,7 +292,7 @@ private:
                 if (spos >= smp->loopEnd) spos -= smp->loopEnd - smp->loopStart;
                 if (spos >= smp->loopStart) {
                     loopLev *= loopMul; // keep the measured decay going past the recording
-                    if ((++ctl & 31) == 0) { darkT += 32.0f / float(sr); lpC = 1 - std::exp(-2 * kPi * std::max(350.0f, 7000.0f * std::exp(-darkT / 1.2f)) / float(sr)); }
+                    if ((++ctl & 31) == 0) { darkT += 32.0f / float(sr); lpC = 1 - std::exp(-2 * kPi * std::max(350.0f, darkHz * std::exp(-darkT / darkTau)) / float(sr)); }
                 }
             } else if (spos >= len) { smpEnv = 0; }
             float x = hermite(*smp, spos) * smpGain;

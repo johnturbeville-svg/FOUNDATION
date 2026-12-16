@@ -1,4 +1,4 @@
-// The five basses and the fretboard: which string and fret plays each note.
+// The basses and the fretboard: which string and fret plays each note.
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -24,9 +24,10 @@ struct BassModel {
     float hfRatio;       // treble sustain relative to t60 (low = flatwound)
     float disp;          // string stiffness (inharmonicity)
     float hbGap = 0;     // humbucker: half the distance between its two coils; 0 = single coil
+    float zingDb = 0;    // extra attack sparkle of brand-new strings
 };
 
-enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, kNumBasses };
+enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, P74Steel, kNumBasses };
 
 inline const BassModel& model(int b) {
     // P bass: split coil, E/A half sits nearer the neck than the D/G half.
@@ -38,6 +39,8 @@ inline const BassModel& model(int b) {
         {"5-String", 5, {23, 28, 33, 38, 43}, {0.19f, 0.19f, 0.19f, 0.19f, 0.19f}, 0.06f, false, 5200, 1.2f, 12.0f, 0.12f, 0.38f},
         // The VR.FX bass: Tele-style quilt-top body, two humbuckers (positions measured from the photo), roundwounds.
         {"VR.FX HH", 4, {28, 33, 38, 43, 0}, {0.19f, 0.19f, 0.19f, 0.19f, 0}, 0.092f, false, 2300, 2.6f, 12.0f, 0.10f, 0.33f, 0.0105f},
+        // The '74 P freshly strung with new stainless roundwounds: stiffer, longer-ringing treble, crisp attack.
+        {"'74 P Steels", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 3000, 2.4f, 12.0f, 0.20f, 0.36f, 0, 5.0f},
     };
     return m[b < 0 || b >= kNumBasses ? 0 : b];
 }

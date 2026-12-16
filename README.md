@@ -6,7 +6,7 @@ ringing with its natural decay. Synthesis does what recordings can't: slap strik
 and the pickup and tone character of each of the six basses. Until the samples load (or if they are missing) a
 physically modelled string plays instead.
 
-**Basses:** '74 P (split coil, roundwounds) · '69 J (both pickups) · J Bridge (bridge pickup solo) · Flat P (flatwounds) · 5-String (low B) · VR.FX HH (the VR.FX bass: two humbuckers; click its photo to play it)
+**Basses:** '74 P (split coil, roundwounds) · '69 J (both pickups) · J Bridge (bridge pickup solo) · Flat P (flatwounds) · 5-String (low B) · VR.FX HH (the VR.FX bass: two humbuckers; click its photo to play it) · '74 P Steels (the '74 P with a brand-new set of stainless roundwounds: crisp, zingy)
 
 **Styles:** Finger · Pick · Slap / Pop (thumb on the low strings, pop on the high ones; velocity 20 or less = ghost note) · Mute · Dead
 

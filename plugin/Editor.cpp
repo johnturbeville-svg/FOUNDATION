@@ -180,7 +180,8 @@ FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEdito
                               "J bass, bridge pickup alone: focused, nasal, cuts through",
                               "P bass with flatwound strings: round, thumpy, vintage",
                               "5-string with low B: modern, wide, extended range",
-                              "The VR.FX bass: two humbuckers, punchy mids, smooth top. Blend picks neck or bridge"};
+                              "The VR.FX bass: two humbuckers, punchy mids, smooth top. Blend picks neck or bridge",
+                              "The '74 P with a brand-new set of stainless steel roundwounds: crisp, zingy, ringing treble"};
     for (int i = 0; i < fdn::kNumBasses; ++i) {
         bass[i].setButtonText(fdn::model(i).name); bass[i].setTooltip(bassTips[i]);
         bass[i].onClick = [this, i] { setChoice("bass", i); };

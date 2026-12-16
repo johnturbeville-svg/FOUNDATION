@@ -27,6 +27,7 @@ constexpr Voicing kVoicing[kNumBasses] = {
     {+2.0f, 250, +2.0f, 0.8f, -8.0f, 1.3f},  // Flat P: thump, no zing
     {+2.5f, 600, -1.5f, 0.7f, +3.0f, 3.0f},  // 5-String: modern, deep and bright
     {+2.0f, 300, +2.0f, 0.8f, -2.0f, 2.0f},  // VR.FX HH: fat humbucker
+    {+1.5f, 750, +1.0f, 0.9f, +5.0f, 3.0f},  // '74 P Steels: same P punch, new-string sparkle on top
 };
 
 class Engine {
