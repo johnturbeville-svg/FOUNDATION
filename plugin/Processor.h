@@ -33,6 +33,7 @@ public:
 
     juce::AudioProcessorValueTreeState params;
     std::atomic<int> shownArtic{0}; // articulation in use, including key switches, for the UI
+    std::atomic<int> shownFret[5] = {-1, -1, -1, -1, -1}; // fret held on each string, from any MIDI source
     enum SampleState { Loading, Ready, Missing };
     std::atomic<int> sampleState{Loading};
     std::atomic<bool> previewToggle{false}, previewPlaying{false}; // UI sets toggle; audio thread starts/stops the riff

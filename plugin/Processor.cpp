@@ -105,6 +105,8 @@ void FoundationProcessor::processBlock(AudioBuffer<float>& buf, MidiBuffer& midi
     amp.process(out, buf.getNumSamples());
     for (int c = 1; c < buf.getNumChannels(); ++c) buf.copyFrom(c, 0, buf, 0, 0, buf.getNumSamples());
     shownArtic = int(engine.currentArtic());
+    int frets[5]; engine.heldFrets(frets);
+    for (int s = 0; s < 5; ++s) shownFret[s] = frets[s];
 }
 
 void FoundationProcessor::getStateInformation(MemoryBlock& dest) {

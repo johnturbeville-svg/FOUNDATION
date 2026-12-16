@@ -125,14 +125,18 @@ void PlayNeck::paint(Graphics& g) {
         g.setColour(vrfx::textOnGlass); g.setFont(vrfx::bold(18.0f));
         g.drawText(kStringNames[n == 5 ? s : s + 1], Rectangle<float>(openZone.getX() - 44, y - 12, 40, 24), Justification::centred);
     }
-    if (curMidi >= 0) { // the finger
-        float x = curFret == 0 ? openZone.getCentreX() : (fretX(neck, curFret - 1.0f) + fretX(neck, float(curFret))) / 2;
-        float y = stringY(n - 1 - curString, n), d = std::min(34.0f, neck.getHeight() / n * 0.8f);
+    // a lit finger on every string that is sounding, whether played here, from a keyboard or from the DAW
+    for (int s = 0; s < n; ++s) {
+        int f = proc.shownFret[s].load();
+        if (s == curString) f = curFret; // the click shows at once, before the audio thread catches up
+        if (f < 0) continue;
+        float x = f == 0 ? openZone.getCentreX() : (fretX(neck, f - 1.0f) + fretX(neck, float(f))) / 2;
+        float y = stringY(n - 1 - s, n), d = std::min(34.0f, neck.getHeight() / n * 0.8f);
         g.setColour(vrfx::ledOn.withAlpha(0.35f)); g.fillEllipse(x - d, y - d, 2 * d, 2 * d);
         g.setColour(vrfx::ledOn); g.fillEllipse(x - d / 2, y - d / 2, d, d);
         static const char* pc[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
         g.setColour(Colours::black); g.setFont(vrfx::bold(d * 0.45f));
-        g.drawText(pc[curMidi % 12], Rectangle<float>(x - d / 2, y - d / 2, d, d), Justification::centred);
+        g.drawText(pc[(m.open[s] + f) % 12], Rectangle<float>(x - d / 2, y - d / 2, d, d), Justification::centred);
     }
 }
 
@@ -243,7 +247,7 @@ FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEdito
     playNeck.onStyle = [this](int i) { setChoice("artic", i); };
     addChildComponent(playNeck);
     setSize(1340, 864);
-    startTimerHz(15);
+    startTimerHz(30); // fast enough that played notes light up on the neck in time
     timerCallback();
 }
 
@@ -261,6 +265,7 @@ void FoundationEditor::timerCallback() {
     knobs[5].s.setEnabled(fdn::model(b).puBridge > 0 && !fdn::model(b).bridgeOnly);
     fretboard.repaint();
     playNeck.setStyle(a);
+    if (playNeck.isVisible()) playNeck.repaint();
     bool playing = proc.previewPlaying.load();
     preview.setButtonText(playing ? "STOP" : "PREVIEW");
     preview.setToggleState(playing, dontSendNotification);

@@ -138,6 +138,7 @@ public:
     bool isReleased() const { return released; }
     int string() const { return str; }
     int midi() const { return note; }
+    int fretNo() const { return fret; }
     uint32_t ageSamples() const { return age; }
 
     // synth: waveguide bus (goes through the model's pickup coil); smpOut: recording bus.

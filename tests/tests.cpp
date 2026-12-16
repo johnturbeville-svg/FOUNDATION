@@ -182,10 +182,19 @@ int main(int argc, char** argv) {
         auto y = render(e, sr, 1.2);
         float c = cents(pitchHz(y, sr, midiToHz(40)), midiToHz(40));
         CHECK(std::fabs(c) < 3, "forced string pitch off %.1f cents", c);
+        int hf[5]; e.heldFrets(hf);
+        CHECK(hf[0] == 12 && hf[1] == -1, "neck shows E string fret 12, got %d", hf[0]);
+        e.noteOff(40); e.heldFrets(hf);
+        CHECK(hf[0] == -1, "released note still shown");
     }
     // Hybrid engine: real recordings, looped and repitched. Needs the sample pack: foundation_tests <samples dir>
     std::unique_ptr<SampleBank> bank;
-    if (argc > 1) bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]));
+    if (argc > 1) {
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]));
+        size_t bytes = 0; if (bank) for (auto& v : bank->set) for (auto& x : v) bytes += x.pcm.size() * sizeof(int16_t);
+        std::printf("samples: loaded in %.0f ms, %.0f MB\n", juce::Time::getMillisecondCounterHiRes() - t0, bytes / 1048576.0);
+    }
     if (!bank) std::printf("hybrid checks skipped (no samples)\n");
     else {
         gBank = bank.get();

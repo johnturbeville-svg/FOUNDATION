@@ -159,7 +159,9 @@ def main(src, out, pbf_src=None):
                     x, ls, le, rate, q = make_loop(x[:int(keep * SR)], f0)
                 else:
                     x = x[:int(2.0 * SR)]
-                    x[-441:] *= np.linspace(1, 0, 441)
+                    loud = np.nonzero(np.abs(x) > np.abs(x).max() * 10 ** (-60 / 20))[0]  # drop the silent tail
+                    x = x[:min(len(x), int(loud[-1]) + int(0.02 * SR))] if len(loud) else x
+                    x[-441:] *= np.linspace(1, 0, min(441, len(x)))
                 name = f'{art}_{midi}_{dyn or "x"}_{rr}.flac'
                 write_flac(os.path.join(out, name), x)
                 vlo, vhi = dyns[dyn]

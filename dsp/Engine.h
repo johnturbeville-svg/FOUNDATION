@@ -34,6 +34,11 @@ public:
         set = s;
     }
     Artic currentArtic() const { return artic; }
+    // The fret held on each string (-1 = none), for the on-screen neck.
+    void heldFrets(int out[5]) const {
+        for (int s = 0; s < 5; ++s) out[s] = -1;
+        for (auto& v : voices) if (v.isActive() && !v.isReleased()) out[v.string()] = v.fretNo();
+    }
     // Recordings to play (hybrid mode). Null = pure waveguide. The bank must outlive the engine.
     void setSampleBank(const SampleBank* b) { bank.store(b); }
 
