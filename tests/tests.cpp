@@ -237,6 +237,18 @@ int main(int argc, char** argv) {
             float sl = centroid(note(P74, Artic::Slap, 33, 110, sr, 1), sr, 0.0, 0.1), fi = centroid(note(P74, Artic::Finger, 33, 110, sr, 1), sr, 0.0, 0.1);
             CHECK(sl > fi * 1.3f, "slap brighter than finger: %.0f vs %.0f", sl, fi);
         }
+        { // the '74 P plays the real P bass with its treble intact (raw recording vs engine, same note)
+            const Sample* raw = bank->find(SampleSet::PFinger, 40, 127, 0);
+            CHECK(raw != nullptr, "P-bass recordings missing");
+            if (raw) {
+                std::vector<float> r(size_t(0.5 * raw->rate)); for (size_t i = 0; i < r.size(); ++i) r[i] = raw->at(int(i));
+                auto y = note(P74, Artic::Finger, 40, 127, raw->rate, 0.6);
+                float tr = db(band(r, raw->rate, 0.02, 3000, 6000) / band(r, raw->rate, 0.02, 60, 300));
+                float te = db(band(y, raw->rate, 0.02, 3000, 6000) / band(y, raw->rate, 0.02, 60, 300));
+                std::printf("'74 P treble vs raw P bass: %+.1f dB\n", te - tr);
+                CHECK(std::fabs(te - tr) < 6, "'74 P treble %.1f dB off the raw P bass", te - tr);
+            }
+        }
         { // peak level sane
             float pk = 0; for (Artic a : {Artic::Finger, Artic::Pick, Artic::Slap, Artic::Pop, Artic::Mute, Artic::Dead}) for (float v : note(P74, a, 28, 127, sr, 0.5)) pk = std::max(pk, std::fabs(v));
             CHECK(pk > 0.1f && pk < 1.0f, "sampled peak %.2f", pk);

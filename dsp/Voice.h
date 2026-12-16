@@ -143,11 +143,11 @@ public:
     uint32_t ageSamples() const { return age; }
 
     // synth: waveguide bus (goes through the model's pickup coil); smpOut: recording bus.
-    void process(float& synth, float& smpOut) {
+    void process(float& synth, float& smpOut, float& pOut) {
         if (!active) return;
         ++age;
         if (smp) {
-            smpOut += sampleTick();
+            (pBus ? pOut : smpOut) += sampleTick();
             if (synthEnv > 1e-4f) { synth += waveguide() * synthEnv; synthEnv *= synthDecay; }
             else if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; }
             if (age > uint32_t(sr * 0.02) && smpEnv * loopLev < 1e-5f && rpos < 0) active = false;
@@ -156,7 +156,7 @@ public:
         synth += waveguide();
         if (age > uint32_t(sr * 0.05) && (released ? env < 1e-5f : env < 1e-6f)) active = false;
     }
-    float process() { float a = 0, b = 0; process(a, b); return a + b; }
+    float process() { float a = 0, b = 0, c = 0; process(a, b, c); return a + b + c; }
 
 private:
     float waveguide() {
@@ -204,6 +204,8 @@ private:
     float u01() { return 0.5f + 0.5f * rng.next(); }
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
+    bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
+    float velC = 1; // velocity brightness for single-layer recordings
 
     float t60Mul(float sec) const { return std::pow(10.0f, -3.0f / (std::max(sec, 0.003f) * float(sr))); }
     static float hermite(const Sample& s, double pos) {
@@ -218,7 +220,7 @@ private:
     }
 
     void startSample(const NoteParams& np) {
-        smp = relSmp = nullptr; rpos = -1; nEq = 0; synthEnv = 0;
+        smp = relSmp = nullptr; rpos = -1; nEq = 0; synthEnv = 0; pBus = false;
         if (!np.bank || np.bank->empty()) return;
         int v127 = std::clamp(int(np.vel * 127 + 0.5f), 1, 127);
         SampleSet set = SampleSet::Finger; int pickVel = v127;
@@ -230,6 +232,9 @@ private:
             case Artic::Pop: set = SampleSet::Pick; pickVel = 127; break; // pop: the hardest bridge-pickup pluck, snapped into the frets
             default: break;
         }
+        // The P basses play a real P bass for fingers and slaps.
+        bool pRec = bass->pRecordings && (artic == Artic::Finger || artic == Artic::Slap) && !np.bank->set[int(SampleSet::PFinger)].empty();
+        if (pRec) set = SampleSet::PFinger;
         smp = np.bank->find(set, note, pickVel, np.seed);
         if (!smp) return;
         relSmp = np.bank->find(SampleSet::Rel, note, 64, np.seed);
@@ -237,6 +242,16 @@ private:
         step = std::exp2(curSemi / 12.0) * smp->rate / sr;
         float layer = float(v127) / float(std::max(smp->vhi, 1));
         smpGain = std::pow(std::min(layer, 1.0f), 0.8f);
+        velC = 1; pBus = pRec;
+        if (pRec) {
+            // One take per note: velocity shapes level and brightness, and each pluck varies a little.
+            smpGain = std::pow(std::max(vel, 0.05f), 1.1f) * (0.9f + 0.2f * u01());
+            if (artic == Artic::Slap) smpGain = 1;
+            velC = 1 - std::exp(-2 * kPi * (600.0f + 15000.0f * std::pow(vel, 2.5f)) / float(sr)); // soft = round, hard = bright
+            spos = 0.0006 * smp->rate * u01();
+            curSemi = tgtSemi = curSemi + 0.03f * rng.next(); // +-3 cents
+            step = std::exp2(curSemi / 12.0) * smp->rate / sr;
+        }
         smpEnv = 1; smpRel = 1; loopLev = 1;
         loopMul = std::pow(10.0f, smp->decayDbPerSec * float(step / smp->rate) / 20.0f);
         lpZ = 0; darkT = 0; ctl = 0; lpC = 1;
@@ -302,7 +317,7 @@ private:
                 atkMix *= atkDecay;
             }
             for (int k = 0; k < nEq; ++k) x = sEq[k].process(x);
-            lpZ += std::min(lpC, fretC) * (x - lpZ);
+            lpZ += std::min(std::min(lpC, fretC), velC) * (x - lpZ);
             out = lpZ * smpEnv * loopLev;
             if (released) smpEnv *= smpRel;
             else if (artic == Artic::Mute) smpEnv *= smpRel;

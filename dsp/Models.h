@@ -25,6 +25,7 @@ struct BassModel {
     float disp;          // string stiffness (inharmonicity)
     float hbGap = 0;     // humbucker: half the distance between its two coils; 0 = single coil
     float zingDb = 0;    // extra attack sparkle of brand-new strings
+    bool pRecordings = false; // Finger and Slap play the real P-bass recordings
 };
 
 enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, P74Steel, kNumBasses };
@@ -32,18 +33,31 @@ enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, P74Steel, kNumBasses };
 inline const BassModel& model(int b) {
     // P bass: split coil, E/A half sits nearer the neck than the D/G half.
     static const BassModel m[kNumBasses] = {
-        {"'74 P", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 2700, 2.2f, 11.0f, 0.10f, 0.32f},
+        {"'74 P", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 2700, 2.2f, 11.0f, 0.10f, 0.32f, 0, 0, true},
         {"'69 J", 4, {28, 33, 38, 43, 0}, {0.188f, 0.188f, 0.188f, 0.188f, 0}, 0.058f, false, 3900, 1.9f, 10.0f, 0.11f, 0.34f},
         {"J Bridge", 4, {28, 33, 38, 43, 0}, {0.188f, 0.188f, 0.188f, 0.188f, 0}, 0.058f, true, 4100, 1.9f, 10.0f, 0.11f, 0.34f},
-        {"Flat P", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 2300, 1.6f, 8.0f, 0.035f, 0.22f},
+        {"Flat P", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 2300, 1.6f, 8.0f, 0.035f, 0.22f, 0, 0, true},
         {"5-String", 5, {23, 28, 33, 38, 43}, {0.19f, 0.19f, 0.19f, 0.19f, 0.19f}, 0.06f, false, 5200, 1.2f, 12.0f, 0.12f, 0.38f},
         // The VR.FX bass: Tele-style quilt-top body, two humbuckers (positions measured from the photo), roundwounds.
         {"VR.FX HH", 4, {28, 33, 38, 43, 0}, {0.19f, 0.19f, 0.19f, 0.19f, 0}, 0.092f, false, 2300, 2.6f, 12.0f, 0.10f, 0.33f, 0.0105f},
         // The '74 P freshly strung with new stainless roundwounds: stiffer, longer-ringing treble, crisp attack.
-        {"'74 P Steels", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 3000, 2.4f, 12.0f, 0.20f, 0.36f, 0, 5.0f},
+        {"'74 P Steels", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 3000, 2.4f, 12.0f, 0.20f, 0.36f, 0, 5.0f, true},
     };
     return m[b < 0 || b >= kNumBasses ? 0 : b];
 }
+
+// How each bass colours the recordings (they are a neck-pickup 5-string for finger, a bridge-pickup bass for pick).
+// pHighDb, pLpHz: the strings' treble and the tone-knob ceiling for the real P-bass recordings, which need no P-making EQ.
+struct Voicing { float lowDb, peakHz, peakDb, peakQ, highDb, lpMul, pHighDb = 0, pLpHz = 9000; };
+constexpr Voicing kVoicing[kNumBasses] = {
+    {+1.5f, 750, +2.0f, 0.9f, -3.0f, 1.3f, 0, 9000},     // '74 P: low-mid punch, rolled-off top
+    {+0.0f, 1200, +2.0f, 0.8f, +3.0f, 2.6f}, // '69 J: upper-mid growl, airy
+    {-4.0f, 1400, +4.0f, 0.9f, +2.0f, 2.4f}, // J Bridge: thin and honky
+    {+2.0f, 250, +2.0f, 0.8f, -8.0f, 1.3f, -9, 4000},    // Flat P: thump, no zing
+    {+2.5f, 600, -1.5f, 0.7f, +3.0f, 3.0f},  // 5-String: modern, deep and bright
+    {+2.0f, 300, +2.0f, 0.8f, -2.0f, 2.0f},  // VR.FX HH: fat humbucker
+    {+1.5f, 750, +1.0f, 0.9f, +5.0f, 3.0f, +6, 14000},  // '74 P Steels: same P punch, new-string sparkle on top
+};
 
 struct FretSettings {
     int position = 0;   // lowest fret of the 5-fret hand window

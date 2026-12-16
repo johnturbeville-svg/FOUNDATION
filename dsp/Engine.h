@@ -18,18 +18,6 @@ struct EngineSettings {
 constexpr int kKeySwitchLo = 12; // C-1..E-1 (MIDI 12..16): Finger, Pick, Slap/Pop, Mute, Dead
 constexpr Artic kKeySwitch[5] = {Artic::Finger, Artic::Pick, Artic::Slap, Artic::Mute, Artic::Dead};
 
-// How each bass colours the recordings (they are a neck-pickup 5-string for finger, a bridge-pickup bass for pick).
-struct Voicing { float lowDb, peakHz, peakDb, peakQ, highDb, lpMul; };
-constexpr Voicing kVoicing[kNumBasses] = {
-    {+1.5f, 750, +2.0f, 0.9f, -3.0f, 1.3f},  // '74 P: low-mid punch, rolled-off top
-    {+0.0f, 1200, +2.0f, 0.8f, +3.0f, 2.6f}, // '69 J: upper-mid growl, airy
-    {-4.0f, 1400, +4.0f, 0.9f, +2.0f, 2.4f}, // J Bridge: thin and honky
-    {+2.0f, 250, +2.0f, 0.8f, -8.0f, 1.3f},  // Flat P: thump, no zing
-    {+2.5f, 600, -1.5f, 0.7f, +3.0f, 3.0f},  // 5-String: modern, deep and bright
-    {+2.0f, 300, +2.0f, 0.8f, -2.0f, 2.0f},  // VR.FX HH: fat humbucker
-    {+1.5f, 750, +1.0f, 0.9f, +5.0f, 3.0f},  // '74 P Steels: same P punch, new-string sparkle on top
-};
-
 class Engine {
 public:
     static constexpr int kVoices = 10; // 2 per string, so a re-plucked string can ring out under the new note
@@ -39,7 +27,7 @@ public:
         for (auto& v : voices) v.prepare(sr);
         for (int i = 0; i < 128; ++i) { voiceOf[i] = -1; held[i] = sustained[i] = false; }
         lastTone = -1;
-        coil.reset(); for (auto& f : eq) f.reset();
+        coil.reset(); for (auto& f : eq) f.reset(); for (auto& f : peq) f.reset();
     }
     void setSettings(const EngineSettings& s) {
         if (s.artic != set.artic) artic = s.artic; // a moved selector wins over the last key switch
@@ -115,12 +103,16 @@ public:
             eq[1].set(2, sr, blendable ? vo.peakHz * (1 + bl) : vo.peakHz, vo.peakQ, vo.peakDb + 4 * bl);
             eq[2].set(4, sr, 2500, 0.7, vo.highDb + 3 * bl);
             eq[3].set(0, sr, m.coilHz * vo.lpMul * (0.25f + 0.75f * t) * (slapping ? 2.2f : 1.0f), 0.6f + 0.3f * t * (m.coilQ - 0.7f));
+            // the real P bass: only the strings' treble change and the tone knob
+            peq[0].set(4, sr, 2500, 0.7, vo.pHighDb);
+            peq[1].set(0, sr, vo.pLpHz * (0.25f + 0.75f * t) * (slapping ? 1.6f : 1.0f), 0.7);
         }
         for (int i = 0; i < n; ++i) {
-            float s = 0, r = 0;
-            for (auto& v : voices) v.process(s, r);
+            float s = 0, r = 0, p = 0;
+            for (auto& v : voices) v.process(s, r, p);
             for (auto& f : eq) r = f.process(r);
-            out[i] = coil.process(s) * 0.16f + r * kSampleGain;
+            for (auto& f : peq) p = f.process(p);
+            out[i] = coil.process(s) * 0.16f + (r + p * 0.4f) * kSampleGain; // the P recordings are ~8 dB hotter
         }
     }
 
@@ -134,7 +126,7 @@ private:
     float bend = 0, lastTone = -1;
     int lastBass = -1;
     uint32_t seed = 0;
-    Biquad coil, eq[4];
+    Biquad coil, eq[4], peq[2];
     float lastBlend = -1;
     bool lastSlap = false;
     std::atomic<const SampleBank*> bank{nullptr};

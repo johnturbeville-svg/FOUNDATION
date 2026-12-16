@@ -1,6 +1,9 @@
 """Builds FOUNDATION's sample pack from Karoryfer's Black And Blue Basses (CC0).
 
-  python tools/make_samples.py <black-and-blue-basses checkout> samples/
+  python tools/make_samples.py <black-and-blue-basses checkout> samples/ [<PBF checkout>]
+
+PBF (chickenpickin/PBF, CC0) is a real P bass played fingerstyle; when given it becomes the 'pfinger' set
+that the P-bass models use for Finger.
 
 For every kept recording: trim the pre-roll, cut to a few seconds, find a seamless loop slice near the end
 (a whole number of periods, crossfaded, flattened so the loop does not pulse), measure the natural decay
@@ -92,7 +95,39 @@ def make_loop(x, f0):
     return y[:end], bs, end, rate, best
 
 
-def main(src, out):
+def process(x, midi, loop, gain=1.0):
+    """Trim, level, loop. Returns (x, loopStart, loopEnd, decayDbPerSec, tuneCents, loopQuality)."""
+    x = x * gain
+    on = int(np.argmax(np.abs(x) > 0.05 * np.abs(x).max()))
+    x = x[max(0, on - int(0.004 * SR)):]
+    x[:88] *= np.linspace(0, 1, 88)
+    f0 = 440 * 2 ** ((midi - 69) / 12)
+    tc = tune_cents(x, f0)
+    keep = 2.6 if midi < 40 else 2.0 if midi < 52 else 1.5
+    y, ls, le, rate, q = make_loop(x[:int(keep * SR)], f0)
+    return y, ls, le, rate, tc, q
+
+
+def pbf(src, out, lines):
+    """The PBF P bass: one velocity layer, one take per note; key and level from its SFZ."""
+    d = os.path.join(src, 'PBF')
+    regions = re.findall(r'sample=(\S+)\s+key=(\d+)(?:\s+volume=(-?[\d.]+))?', open(os.path.join(d, 'PBF.sfz')).read())
+    keys = sorted(int(k) for _, k, _ in regions)
+    for fn, k, vol in regions:
+        midi = int(k)
+        gain = 10 ** ((float(vol or 10) - 10) / 20)  # the SFZ's per-note level trims (its default is volume=10)
+        x, ls, le, rate, tc, q = process(read(os.path.join(d, fn)), midi, True, gain)
+        name = f'pfinger_{midi}_x_1.flac'
+        write_flac(os.path.join(out, name), x)
+        lo = 0 if midi == keys[0] else midi
+        hi = 127 if midi == keys[-1] else midi
+        lines.append(f'pfinger {lo} {hi} {midi} 1 127 1 {ls} {le} {rate:.3f} {tc:.1f} {name}')
+        if abs(tc) > 30 or q < 0.9:
+            print(f'  note: {name} tune {tc:.1f} cents, loop match {q:.2f}')
+    print('pfinger', len(regions), 'notes')
+
+
+def main(src, out, pbf_src=None):
     os.makedirs(out, exist_ok=True)
     lines = ['# art lokey hikey root vlo vhi rr loopStart loopEnd decayDbPerSec tuneCents file']
     for art, (folder, prefix, dyns, rrs, loop) in SETS.items():
@@ -132,13 +167,16 @@ def main(src, out):
                 if loop and q < 0.9:
                     print(f'  note: weak loop match {q:.2f} in {name}')
         print(art, len(keys), 'notes')
+    if pbf_src:
+        pbf(pbf_src, out, lines)
     with open(os.path.join(out, 'manifest.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     with open(os.path.join(out, 'CREDITS.txt'), 'w') as f:
         f.write('Samples: Black And Blue Basses by Karoryfer Samples (Drogomir Smolken), CC0 1.0.\n'
                 'https://github.com/sfzinstruments/karoryfer.black-and-blue-basses\n'
+                'pfinger_*: PBF by chickenpickin, CC0 1.0. https://github.com/chickenpickin/PBF\n'
                 'Trimmed, looped and converted by tools/make_samples.py.\n')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
