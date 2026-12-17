@@ -138,7 +138,7 @@ public:
         if (smp) {
             smpRel = modeled ? 1.0f : t60Mul(releaseSec); // modeled: the damped string releases itself
             // The real string-release noise: not every note, and never the same level twice (Noise knob sets the amount).
-            if (relSmp && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()); relFade = 1; }
+            if (relSmp && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()) * (pBus ? 1.0f : 0.35f); relFade = 1; } // as quiet on every bass as on the (lower-mixed) P bus
             return;
         }
         if (fret > 0 && artic != Artic::Dead) startBurst(2600, 2.0, 0.025f * noiseAmt, 0.04f); // finger leaving the string
@@ -219,7 +219,7 @@ private:
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
     Biquad steelHp[2], steelBand[3], steelLp; float steelG = 0;
-    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f, kSteelModeled = 1.5f, kSteelRecLift = 12.0f, kSteelRec = 0.03f; // calibrated in tests ("steels")
+    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f, kSteelModeled = 1.5f, kSteelRecLift = 12.0f, kSteelRec = 0.02f; // calibrated in tests ("steels")
     bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
     float velC = 1; // velocity brightness for single-layer recordings
     bool modeled = false; double epos = 0, estep = 1;
@@ -266,9 +266,9 @@ private:
         steelG = 0;
         if (bass->zingDb > 0 && artic != Artic::Mute && artic != Artic::Dead) {
             for (auto& f : steelHp) { f.set(5, sr, kSteelHz, 0.7); f.reset(); }
-            steelBand[0].set(5, sr, kSteelHz, 0.7); steelBand[1].set(5, sr, kSteelHz, 0.7); steelBand[2].set(0, sr, 8000, 0.7); // no fizz above 8 kHz
+            steelBand[0].set(5, sr, kSteelHz, 0.7); steelBand[1].set(5, sr, kSteelHz, 0.7); steelBand[2].set(0, sr, 6000, 0.7); // no fizz or shimmer above 6 kHz
             for (auto& f : steelBand) f.reset();
-            steelLp.set(0, sr, 8000, 0.7); steelLp.reset();
+            steelLp.set(0, sr, 6000, 0.7); steelLp.reset();
             epos = 0; estep = step;
             float a = artic == Artic::Finger ? 4.0f : artic == Artic::Pick ? 0.5f : 0.3f; // the model's pick, slap and pop strikes are far hotter than its finger pluck
             steelG = kSteelGain * a * (pBus ? 1.0f : 0.4f) * std::pow(10.0f, bass->zingDb / 20.0f); // the P bus is mixed 8 dB lower

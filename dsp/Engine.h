@@ -111,6 +111,7 @@ public:
             eq[3].set(0, sr, m.coilHz * vo.lpMul * (0.25f + 0.75f * t) * (slapping ? 2.2f : 1.0f), 0.6f + 0.3f * t * (m.coilQ - 0.7f));
             // the real P bass: only the strings' treble change and the tone knob
             peq[0].set(4, sr, 2500, 0.7, vo.pHighDb);
+            peq[2].set(2, sr, 850, 1.0, vo.pBiteDb); // new strings bite at 700 Hz-1 kHz
             peq[1].set(0, sr, vo.pLpHz * (0.25f + 0.75f * t) * (slapping ? 1.6f : 1.0f), 0.7);
             for (int k = 0; k < m.numStrings; ++k) { // the open strings, with the same measured physics as the played ones
                 float f = midiToHz(float(m.open[k]));
@@ -157,7 +158,7 @@ private:
     float bend = 0, lastTone = -1;
     int lastBass = -1;
     uint32_t seed = 0;
-    Biquad coil, eq[4], peq[2];
+    Biquad coil, eq[4], peq[3];
     StringPlane openStr[5]; bool openBusy[5] = {}; int ow = 0; float sympEnv = 1;
     // Coupling: an open string whose partial coincides with the played note builds up to ~25 dB under it (an open E at the
     // played partial's frequency has a loop gain of ~f0/sigma ~ +39 dB, so the input is -64 dB); the rest stays faint.

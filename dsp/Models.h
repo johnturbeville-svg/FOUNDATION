@@ -48,7 +48,7 @@ inline const BassModel& model(int b) {
 
 // How each bass colours the recordings (they are a neck-pickup 5-string for finger, a bridge-pickup bass for pick).
 // pHighDb, pLpHz: the strings' treble and the tone-knob ceiling for the real P-bass recordings, which need no P-making EQ.
-struct Voicing { float lowDb, peakHz, peakDb, peakQ, highDb, lpMul, pHighDb = 0, pLpHz = 9000; };
+struct Voicing { float lowDb, peakHz, peakDb, peakQ, highDb, lpMul, pHighDb = 0, pLpHz = 9000, pBiteDb = 0; };
 constexpr Voicing kVoicing[kNumBasses] = {
     {+1.5f, 750, +2.0f, 0.9f, -3.0f, 1.3f, 0, 9000},     // '74 P: low-mid punch, rolled-off top
     {+0.0f, 1200, +2.0f, 0.8f, +3.0f, 2.6f}, // '69 J: upper-mid growl, airy
@@ -56,7 +56,7 @@ constexpr Voicing kVoicing[kNumBasses] = {
     {+2.0f, 250, +2.0f, 0.8f, -8.0f, 1.3f, -9, 4000},    // Flat P: thump, no zing
     {+2.5f, 600, -1.5f, 0.7f, +3.0f, 3.0f},  // 5-String: modern, deep and bright
     {+2.0f, 300, +2.0f, 0.8f, -2.0f, 2.0f},  // VR.FX HH: fat humbucker
-    {+1.5f, 750, +1.0f, 0.9f, +5.0f, 3.0f, +6, 14000},  // '74 P Steels: same P punch, new-string sparkle on top
+    {+1.5f, 750, +1.0f, 0.9f, +5.0f, 3.0f, +6, 10000, +3},  // '74 P Steels: same P punch, new-string bite (700 Hz-1 kHz) and sparkle
 };
 
 struct FretSettings {
