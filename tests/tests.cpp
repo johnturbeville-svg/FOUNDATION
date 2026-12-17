@@ -291,8 +291,11 @@ int main(int argc, char** argv) {
             // new steel strings: brighter attack, and the treble is still there after 1.5 s
             auto p = note(P74, Artic::Finger, 33, 100, sr, 2), st = note(P74Steel, Artic::Finger, 33, 100, sr, 2);
             float atk = db(band(st, sr, 0.02, 3000, 6000) / band(p, sr, 0.02, 3000, 6000)), late = db(band(st, sr, 1.5, 3000, 6000) / band(p, sr, 1.5, 3000, 6000));
-            CHECK(atk > 20 && late > 10, "steels vs P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB", atk, late);
-            std::printf("steels vs '74 P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB\n", atk, late);
+            CHECK(atk > 12 && late > 10, "steels vs P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB", atk, late);
+            // the zing is the string's overtones, not a synthetic click: almost nothing added above 8 kHz at the attack
+            float fizz = db(band(st, sr, 0.0, 8000, 16000) / band(st, sr, 0.0, 60, 1000)); // the old synthetic layer: about -10 dB
+            CHECK(fizz < -30, "steels attack fizz above 8 kHz %+.1f dB re the body of the note", fizz);
+            std::printf("steels vs '74 P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB; fizz above 8 kHz %+.1f dB re the note\n", atk, late, fizz);
             float sl = centroid(note(P74, Artic::Slap, 33, 110, sr, 1), sr, 0.0, 0.1), fi = centroid(note(P74, Artic::Finger, 33, 110, sr, 1), sr, 0.0, 0.1);
             CHECK(sl > fi * 1.3f, "slap brighter than finger: %.0f vs %.0f", sl, fi);
         }

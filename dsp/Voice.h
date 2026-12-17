@@ -160,7 +160,11 @@ public:
         ++age;
         if (smp) {
             float x = sampleTick();
-            if (steelG > 0 && !modeled) x += steelG * steelHp[1].process(steelHp[0].process(waveguide())); // new steels: the string model's ring above the recording's dull top
+            if (steelG > 0 && !modeled) { // new steels: the recorded pluck rung on a low-loss steel string; only its 2-8 kHz overtones are added
+                float t = modeledTick();
+                for (auto& f : steelBand) t = f.process(t);
+                x += steelG * kSteelRec * t;
+            }
             (pBus ? pOut : smpOut) += x;
             if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; } // mute/dead thump, hammer-on tap
             float lev = modeled ? env * smpEnv : smpEnv * loopLev;
@@ -214,8 +218,8 @@ private:
     float u01() { return 0.5f + 0.5f * rng.next(); }
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
-    Biquad steelHp[2]; float steelG = 0;
-    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f, kSteelModeled = 12.0f; // calibrated in tests ("steels")
+    Biquad steelHp[2], steelBand[3], steelLp; float steelG = 0;
+    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f, kSteelModeled = 1.5f, kSteelRecLift = 12.0f, kSteelRec = 0.03f; // calibrated in tests ("steels")
     bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
     float velC = 1; // velocity brightness for single-layer recordings
     bool modeled = false; double epos = 0, estep = 1;
@@ -262,6 +266,10 @@ private:
         steelG = 0;
         if (bass->zingDb > 0 && artic != Artic::Mute && artic != Artic::Dead) {
             for (auto& f : steelHp) { f.set(5, sr, kSteelHz, 0.7); f.reset(); }
+            steelBand[0].set(5, sr, kSteelHz, 0.7); steelBand[1].set(5, sr, kSteelHz, 0.7); steelBand[2].set(0, sr, 8000, 0.7); // no fizz above 8 kHz
+            for (auto& f : steelBand) f.reset();
+            steelLp.set(0, sr, 8000, 0.7); steelLp.reset();
+            epos = 0; estep = step;
             float a = artic == Artic::Finger ? 4.0f : artic == Artic::Pick ? 0.5f : 0.3f; // the model's pick, slap and pop strikes are far hotter than its finger pluck
             steelG = kSteelGain * a * (pBus ? 1.0f : 0.4f) * std::pow(10.0f, bass->zingDb / 20.0f); // the P bus is mixed 8 dB lower
         }
@@ -320,16 +328,16 @@ private:
         const auto& e = smp->exc;
         if (epos + 1 < double(e.size())) { size_t i = size_t(epos); float f = float(epos - double(i)); in = e[i] + (e[i + 1] - e[i]) * f; epos += estep; }
         // new steels: a fresh string's brighter pluck; the low-loss steel string keeps that treble ringing
-        if (steelG > 0) in += steelG * kSteelModeled * steelHp[1].process(steelHp[0].process(in)); // the recorded pluck's own top, lifted
+        float lift = 0; // the recorded pluck's own top, lifted, kept under 8 kHz; it feeds the string only, so it comes out as ringing overtones
+        if (steelG > 0) lift = steelG * (modeled ? kSteelModeled : kSteelRecLift) * steelLp.process(steelHp[1].process(steelHp[0].process(in)));
         float gl = std::exp2(-glideCents * (1.0f / 1200.0f));
         glideCents *= glideDecay;
         float out = 0;
         for (int p = 0; p < 2; ++p) { // each plane gets its share of the pluck; the pickup hears both
             float yp = pl[p].read(w, gl);
             if (yp > buzz) yp = buzz + (yp - buzz) * 0.3f;
-            float v = yp + in * exW[p];
-            pl[p].buf[size_t(w)] = v;
-            out += v * exW[p];
+            pl[p].buf[size_t(w)] = yp + (in + lift) * exW[p];
+            out += (yp + in * exW[p]) * exW[p];
         }
         w = (w + 1) & (kLen - 1);
         float a = std::fabs(out); env = a > env ? a : env * 0.9995f;
