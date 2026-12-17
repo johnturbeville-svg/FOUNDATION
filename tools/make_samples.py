@@ -1,6 +1,6 @@
 """Builds FOUNDATION's sample pack from Karoryfer's Black And Blue Basses (CC0).
 
-  python tools/make_samples.py <black-and-blue-basses checkout> samples/ [<PBF checkout>]
+  python tools/make_samples.py <black-and-blue-basses checkout> samples/ [<PBF checkout> [<meatbass checkout>]]
 
 PBF (chickenpickin/PBF, CC0) is a real P bass played fingerstyle; when given it becomes the 'pfinger' set
 that the P-bass models use for Finger.
@@ -60,7 +60,8 @@ def tune_cents(x, f0):
     d = r[k - 1] - 2 * r[k] + r[k + 1]
     off = 0.5 * (r[k - 1] - r[k + 1]) / d if d != 0 else 0
     L = lo - 1 + k + off
-    return float(1200 * np.log2((SR / L) / f0))
+    c = float(1200 * np.log2((SR / L) / f0))
+    return c if abs(c) < 70 else 0.0  # outside the search window: a bad fit
 
 
 def make_loop(x, f0):
@@ -95,7 +96,7 @@ def make_loop(x, f0):
     return y[:end], bs, end, rate, best
 
 
-def process(x, midi, gain=1.0):
+def process(x, midi, gain=1.0, keep=None):
     """Trim, level, loop. Returns (x, loopStart, loopEnd, decayDbPerSec, tuneCents, loopQuality)."""
     x = x * gain
     on = int(np.argmax(np.abs(x) > 0.05 * np.abs(x).max()))
@@ -103,7 +104,7 @@ def process(x, midi, gain=1.0):
     x[:88] *= np.linspace(0, 1, 88)
     f0 = 440 * 2 ** ((midi - 69) / 12)
     tc = tune_cents(x, f0)
-    keep = 2.6 if midi < 40 else 2.0 if midi < 52 else 1.5
+    keep = keep or (2.6 if midi < 40 else 2.0 if midi < 52 else 1.5)
     y, ls, le, rate, q = make_loop(x[:int(keep * SR)], f0)
     return y, ls, le, rate, tc, q
 
@@ -127,7 +128,33 @@ def pbf(src, out, lines):
     print('pfinger', len(regions), 'notes')
 
 
-def main(src, out, pbf_src=None):
+def upright(src, out, lines):
+    """Meatbass, a 1958 double bass, pizzicato: 4 dynamics, every 3 semitones, standard octave names (a0 = MIDI 21)."""
+    d = os.path.join(src, 'Samples', 'pizz')
+    vel = {1: (1, 32), 2: (33, 64), 3: (65, 96), 4: (97, 127)}
+    roots = {}
+    for fn in sorted(os.listdir(d)):
+        m = re.match(r'^([a-g](?:b|#)?)(\d)_vl(\d)_rr(\d)\.wav$', fn)
+        if m and int(m.group(4)) <= 2:
+            roots.setdefault(12 * (int(m.group(2)) + 1) + NOTE[m.group(1)], []).append((int(m.group(3)), int(m.group(4)), fn))
+    keys = sorted(roots)
+    for i, midi in enumerate(keys):
+        lo = 0 if i == 0 else midi
+        hi = 127 if i == len(keys) - 1 else midi
+        for vl, rr, fn in roots[midi]:
+            x, ls, le, rate, tc, q = process(read(os.path.join(d, fn)), midi, keep=2.6)  # loop deep in the tail: the upright dies fast
+            if q < 0.7:  # the tail is room noise, which would loop as a hiss: play it once and fade out
+                ls = le = 0
+                x[-int(0.3 * SR):] *= np.linspace(1, 0, int(0.3 * SR))
+            name = f'upright_{midi}_{vl}_{rr}.flac'
+            write_flac(os.path.join(out, name), x)
+            lines.append(f'upright {lo} {hi} {midi} {vel[vl][0]} {vel[vl][1]} {rr} {ls} {le} {rate:.3f} {tc:.1f} {name}')
+            if abs(tc) > 30 or q < 0.7:
+                print(f'  note: {name} tune {tc:.1f} cents, loop match {q:.2f}')
+    print('upright', len(keys), 'notes')
+
+
+def main(src, out, pbf_src=None, meat_src=None):
     os.makedirs(out, exist_ok=True)
     lines = ['# art lokey hikey root vlo vhi rr loopStart loopEnd decayDbPerSec tuneCents file']
     for art, (folder, prefix, dyns, rrs, loop) in SETS.items():
@@ -171,14 +198,17 @@ def main(src, out, pbf_src=None):
         print(art, len(keys), 'notes')
     if pbf_src:
         pbf(pbf_src, out, lines)
+    if meat_src:
+        upright(meat_src, out, lines)
     with open(os.path.join(out, 'manifest.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
     with open(os.path.join(out, 'CREDITS.txt'), 'w') as f:
         f.write('Samples: Black And Blue Basses by Karoryfer Samples (Drogomir Smolken), CC0 1.0.\n'
                 'https://github.com/sfzinstruments/karoryfer.black-and-blue-basses\n'
                 'pfinger_*: PBF by chickenpickin, CC0 1.0. https://github.com/chickenpickin/PBF\n'
+                'upright_*: Meatbass by Karoryfer Samples, CC0 1.0. https://github.com/sfzinstruments/karoryfer.meatbass\n'
                 'Trimmed, looped and converted by tools/make_samples.py.\n')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+    main(*sys.argv[1:5])

@@ -255,9 +255,11 @@ private:
         bool pRec = bass->pRecordings && (artic == Artic::Finger || artic == Artic::Slap || (modeled && artic == Artic::Mute))
                  && !np.bank->set[int(SampleSet::PFinger)].empty();
         if (pRec) set = SampleSet::PFinger;
+        bool up = bass->upright && !np.bank->set[int(SampleSet::Upright)].empty();
+        if (up) set = SampleSet::Upright; // the double bass plays every style from its own pizzicato
         smp = np.bank->find(set, note, pickVel, np.seed);
         if (!smp) return;
-        relSmp = np.bank->find(SampleSet::Rel, note, 64, np.seed);
+        if (!up) relSmp = np.bank->find(SampleSet::Rel, note, 64, np.seed); // the electric release noises are fret buzz
         spos = 0; curSemi = tgtSemi = float(note) + bend - smp->root - smp->tuneCents * 0.01f;
         step = std::exp2(curSemi / 12.0) * smp->rate / sr;
         float layer = float(v127) / float(std::max(smp->vhi, 1));
@@ -312,9 +314,10 @@ private:
             sEq[2].set(4, sr, 2000, 0.7, pop ? 7 : 9); nEq = 3;
             smpGain *= pop ? 0.72f + 0.3f * vel : 0.62f + 0.25f * vel;
             burstEnv = 0; // no synthesized noise
-        } else if (artic == Artic::Mute) {
-            if (modeled) smpGain *= 1.3f; // the damped string does the muting; the pluck's click stays
-            else { sEq[0].set(0, sr, 1100, 0.7); nEq = 1; smpRel = t60Mul(0.7f); smpGain *= 1.3f; }
+        } else if (artic == Artic::Mute || (up && artic == Artic::Dead)) { // the upright's dead note: its pluck, choked at once
+            bool dead = artic == Artic::Dead;
+            if (modeled) smpGain *= dead ? 0.6f : 1.3f; // the damped string does the muting; the pluck's click stays
+            else { sEq[0].set(0, sr, dead ? 700 : 1100, 0.7); nEq = 1; smpRel = t60Mul(dead ? 0.08f : 0.7f); smpGain *= dead ? 0.6f : 1.3f; }
         } else {
             burstEnv = 0; // the recording already has the finger/pick noise
         }
@@ -377,7 +380,7 @@ private:
             lpZ += std::min(std::min(lpC, fretC), velC) * (x - lpZ);
             out = lpZ * smpEnv * loopLev;
             if (released) smpEnv *= smpRel;
-            else if (artic == Artic::Mute) smpEnv *= smpRel;
+            else if (artic == Artic::Mute || artic == Artic::Dead) smpEnv *= smpRel; // smpRel stays 1 on the electric dead notes
         }
         if (rpos >= 0 && relSmp) {
             float fadeIn = std::min(1.0f, float(rpos / (0.003 * relSmp->rate))); // the recordings start mid-waveform

@@ -12,7 +12,7 @@
 
 namespace fdn {
 
-enum class SampleSet { Finger, Pick, Mute, Dead, Rel, PFinger, kCount }; // PFinger: a real P bass, fingers
+enum class SampleSet { Finger, Pick, Mute, Dead, Rel, PFinger, Upright, kCount }; // PFinger: a real P bass, fingers; Upright: a double bass, pizzicato
 
 struct Sample {
     std::vector<int16_t> pcm;  // mono, 44.1 kHz
@@ -58,7 +58,8 @@ struct SampleBank {
                         &x.loopStart, &x.loopEnd, &x.decayDbPerSec, &x.tuneCents, fn) != 12) return false;
         const std::string a = art;
         s = a == "finger" ? SampleSet::Finger : a == "pick" ? SampleSet::Pick : a == "mute" ? SampleSet::Mute
-          : a == "dead" ? SampleSet::Dead : a == "rel" ? SampleSet::Rel : a == "pfinger" ? SampleSet::PFinger : SampleSet::kCount;
+          : a == "dead" ? SampleSet::Dead : a == "rel" ? SampleSet::Rel : a == "pfinger" ? SampleSet::PFinger
+          : a == "upright" ? SampleSet::Upright : SampleSet::kCount;
         file = fn;
         return s != SampleSet::kCount;
     }

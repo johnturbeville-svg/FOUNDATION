@@ -26,9 +26,10 @@ struct BassModel {
     float hbGap = 0;     // humbucker: half the distance between its two coils; 0 = single coil
     float zingDb = 0;    // brand-new steels: attack sparkle, and the string model rings over the recording above 2 kHz
     bool pRecordings = false; // Finger and Slap play the real P-bass recordings
+    bool upright = false;     // an acoustic double bass: every style plays its pizzicato recordings
 };
 
-enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, P74Steel, kNumBasses };
+enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, P74Steel, Upright, kNumBasses };
 
 inline const BassModel& model(int b) {
     // P bass: split coil, E/A half sits nearer the neck than the D/G half.
@@ -42,6 +43,8 @@ inline const BassModel& model(int b) {
         {"VR.FX HH", 4, {28, 33, 38, 43, 0}, {0.19f, 0.19f, 0.19f, 0.19f, 0}, 0.092f, false, 2300, 2.6f, 12.0f, 0.10f, 0.33f, 0.0105f},
         // The '74 P freshly strung with new stainless roundwounds: stiffer, longer-ringing treble, crisp attack.
         {"'74 P Steels", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 3000, 2.4f, 12.0f, 0.35f, 0.36f, 0, 5.0f, true},
+        // A 1958 double bass, plucked: no pickup (a mic), steel-core strings that lose their treble fast and ring short.
+        {"Upright", 4, {28, 33, 38, 43, 0}, {0.2f, 0.2f, 0.2f, 0.2f, 0}, 0, false, 4000, 0.7f, 6.0f, 0.05f, 0.20f, 0, 0, false, true},
     };
     return m[b < 0 || b >= kNumBasses ? 0 : b];
 }
@@ -57,6 +60,7 @@ constexpr Voicing kVoicing[kNumBasses] = {
     {+2.5f, 600, -1.5f, 0.7f, +3.0f, 3.0f},  // 5-String: modern, deep and bright
     {+2.0f, 300, +2.0f, 0.8f, -2.0f, 2.0f},  // VR.FX HH: fat humbucker
     {+1.5f, 750, +1.0f, 0.9f, +5.0f, 3.0f, +6, 10000, +3},  // '74 P Steels: same P punch, new-string bite (700 Hz-1 kHz) and sparkle
+    {+0.0f, 1000, +0.0f, 0.7f, +0.0f, 4.0f},  // Upright: a mic'd acoustic, left as recorded
 };
 
 struct FretSettings {
