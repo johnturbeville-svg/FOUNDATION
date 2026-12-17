@@ -4,16 +4,23 @@
 using namespace juce;
 
 namespace col { // neck colours; everything else is the VR.FX house style
-const Colour maple{0xffdcab62}, mapleDark{0xffc08a45}, nut{0xfff3ecdc}, fret{0xff8c9298}, steel{0xff2b3036}, dot{0xff17130f}, window{0xff1f8a4c};
+const Colour maple{0xffdcab62}, mapleDark{0xffc08a45}, nut{0xfff3ecdc}, fret{0xff8c9298}, steel{0xff2b3036}, dot{0xff17130f}, window{0xff1f8a4c},
+             ebony{0xff4a3d35}, ebonyDark{0xff2a221d};
 }
 
 static float fretX(Rectangle<float> r, float f) { // real fret spacing
     return r.getX() + r.getWidth() * (1 - std::pow(2.0f, -f / 12)) / (1 - std::pow(2.0f, -24.5f / 12));
 }
 
-// Fret wires and black inlay dots on maple, frets 0 (nut) to 24.
-static void drawFrets(Graphics& g, Rectangle<float> neck, float dotSize) {
-    for (int f = 0; f <= 24; ++f) {
+// The fingerboard: maple, or ebony on the upright.
+static void fillBoard(Graphics& g, Rectangle<float> neck, float radius, bool upright) {
+    g.setGradientFill(ColourGradient(upright ? col::ebony : col::maple, 0, neck.getY(), upright ? col::ebonyDark : col::mapleDark, 0, neck.getBottom(), false));
+    g.fillRoundedRectangle(neck, radius);
+}
+
+// Fret wires and black inlay dots on maple, frets 0 (nut) to 24. The upright is fretless: the nut alone.
+static void drawFrets(Graphics& g, Rectangle<float> neck, float dotSize, bool upright) {
+    for (int f = 0; f <= (upright ? 0 : 24); ++f) {
         float x = fretX(neck, float(f)), w = f == 0 ? dotSize * 0.65f : dotSize * 0.25f;
         g.setColour(f == 0 ? col::nut : col::fret);
         g.fillRect(x - w / 2, neck.getY(), w, neck.getHeight());
@@ -108,9 +115,8 @@ void PlayNeck::paint(Graphics& g) {
                getLocalBounds().reduced(16).withTrimmedTop(56).removeFromTop(26), Justification::centred);
     auto openZone = neck.withX(neck.getX() - 80).withWidth(80);
     vrfx::fillGlass(g, openZone.expanded(0, 6), 6);
-    g.setGradientFill(ColourGradient(col::maple, 0, neck.getY(), col::mapleDark, 0, neck.getBottom(), false));
-    g.fillRoundedRectangle(neck.expanded(0, 6), 6);
-    drawFrets(g, neck.expanded(0, 6), 16);
+    fillBoard(g, neck.expanded(0, 6), 6, m.upright);
+    drawFrets(g, neck.expanded(0, 6), 16, m.upright);
     g.setFont(vrfx::bold(15.0f));
     for (int f = 0; f <= 24; ++f) {
         float x = f == 0 ? openZone.getCentreX() : (fretX(neck, f - 1.0f) + fretX(neck, float(f))) / 2;
@@ -152,20 +158,20 @@ void Fretboard::paint(Graphics& g) {
     auto all = getLocalBounds().toFloat();
     auto names = all.removeFromLeft(34);
     auto neck = all.reduced(0, 4);
-    g.setGradientFill(ColourGradient(col::maple, 0, neck.getY(), col::mapleDark, 0, neck.getBottom(), false)); // roasted maple, darker at the edges
-    g.fillRoundedRectangle(neck, 4);
+    fillBoard(g, neck, 4, m.upright);
     // hand window
     float x0 = pos == 0 ? neck.getX() : fretX(neck, pos - 1.0f), x1 = fretX(neck, pos + 4.0f);
     g.setColour(vrfx::ledOn.withAlpha(0.30f)); g.fillRect(x0, neck.getY(), x1 - x0, neck.getHeight());
     g.setColour(col::window); g.drawRect(x0, neck.getY(), x1 - x0, neck.getHeight(), 2.0f);
-    drawFrets(g, neck, 8);
+    drawFrets(g, neck, 8, m.upright);
     // strings, highest on top as in tab
     const char* nm[] = {"B", "E", "A", "D", "G"};
     for (int s = 0; s < m.numStrings; ++s) {
         int row = m.numStrings - 1 - s;
         float y = neck.getY() + neck.getHeight() * (row + 0.5f) / m.numStrings;
         bool use = s >= lo && s <= hi;
-        g.setColour(use ? col::steel : col::steel.withAlpha(0.25f));
+        auto sc = m.upright ? Colour(0xffc9ced4) : col::steel; // silver strings show on ebony
+        g.setColour(use ? sc : sc.withAlpha(0.25f));
         g.fillRect(neck.getX(), y - (1.0f + 0.4f * (m.numStrings - row)) / 2, neck.getWidth(), 1.0f + 0.4f * (m.numStrings - row));
         g.setColour(use ? vrfx::textOnGlass : vrfx::textOnGlass.withAlpha(0.45f));
         g.setFont(FontOptions(16.0f, Font::bold));
@@ -185,13 +191,14 @@ FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEdito
     addAndMakeVisible(logo);
     photo = ImageCache::getFromMemory(BinaryData::vrfxhhbass_jpg, BinaryData::vrfxhhbass_jpgSize);
     auto& ps = proc.params;
-    const char* bassTips[] = {"Split-coil P bass, roundwound strings: deep, punchy, long sustain",
+    const char* bassTips[fdn::kNumBasses] = {"Split-coil P bass, roundwound strings: deep, punchy, long sustain",
                               "J bass, both pickups: tighter lows, growly mids",
                               "J bass, bridge pickup alone: focused, nasal, cuts through",
                               "P bass with flatwound strings: round, thumpy, vintage",
                               "5-string with low B: modern, wide, extended range",
                               "The VR.FX bass: two humbuckers, punchy mids, smooth top. Blend picks neck or bridge",
-                              "The '74 P with a brand-new set of stainless steel roundwounds: crisp, zingy, ringing treble"};
+                              "The '74 P with a brand-new set of stainless steel roundwounds: crisp, zingy, ringing treble",
+                              "An acoustic double bass, plucked: woody, round, short warm decay"};
     for (int i = 0; i < fdn::kNumBasses; ++i) {
         bass[i].setButtonText(fdn::model(i).name); bass[i].setTooltip(bassTips[i]);
         bass[i].onClick = [this, i] { setChoice("bass", i); };
