@@ -1,11 +1,15 @@
 // String physics fitted to the recorded basses (tools/partials.py measures them).
 //  - Stiffness: partial k sits at k*f0*sqrt(1+B*k^2), with B = 3.9e-9 * f0^2 (fretting shortens the string).
 //  - Decay depends on the partial's frequency, hardly on the note: sigma(f) = base + a * f^0.9 (1/s, amplitude);
-//    pooled over the recorded notes a = 0.0035 (t60 ~31 s at 100 Hz, 6 s at 600 Hz, 1.4 s at 3 kHz), within ~20% per band.
+//    pooled over the recorded notes a = 0.0035 on the real P bass (t60 ~31 s at 100 Hz, 6 s at 600 Hz, 1.4 s at 3 kHz),
+//    0.0045 on the Black And Blue basses; within ~20% per band.
 #pragma once
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 
 namespace fdn {
 
@@ -78,5 +82,49 @@ struct LossFilter {
         g = float(std::pow(10.0, (x[0] - std::max(0.0, top + 1e-4)) / 20));
     }
 };
+
+// One plane of a vibrating string: delay line, the measured loss, the measured stiffness.
+struct StringPlane {
+    static constexpr int kLen = 8192, kAp = 4; // > one period of B0 at 192 kHz with 2 semitones of bend
+    std::vector<float> buf; float ap[kAp][2] = {};
+    LossFilter loss;
+    float delay = 100, apC = 0;
+    void alloc() { buf.assign(kLen, 0.0f); }
+    void reset() { std::fill(buf.begin(), buf.end(), 0.0f); std::memset(ap, 0, sizeof ap); loss.reset(); }
+    float read(int w, float glide) { // the string's return, read with 3rd-order Lagrange interpolation
+        float D = delay * glide, fl = std::floor(D), f = D - fl + 1; int i = int(fl) - 1;
+        float h0 = -(f - 1) * (f - 2) * (f - 3) / 6, h1 = f * (f - 2) * (f - 3) / 2, h2 = -f * (f - 1) * (f - 3) / 2, h3 = f * (f - 1) * (f - 2) / 6;
+        auto at = [&](int d) { return buf[size_t((w - d) & (kLen - 1))]; };
+        float y = loss.process(h0 * at(i) + h1 * at(i + 1) + h2 * at(i + 2) + h3 * at(i + 3));
+        for (auto& a : ap) { float o = apC * y + a[0] - apC * a[1]; a[0] = y; a[1] = o; y = o; }
+        return y;
+    }
+    void tune(double f, double sr, double base, double sigA, float c) { // loop length = period minus the filters' phase delay
+        loss.design(f, sr, base, sigA); apC = c;
+        double w0 = 2 * 3.14159265358979 * f / sr;
+        std::complex<double> z1 = std::polar(1.0, -w0);
+        std::complex<double> H = loss.response(w0) * std::pow((double(c) + z1) / (1.0 + double(c) * z1), kAp);
+        delay = float(std::clamp(sr / f + std::arg(H) / w0, 2.0, kLen - 8.0));
+    }
+};
+
+// Commuted synthesis: run a recorded note through the inverse of its own (fitted) string loop, x = (1 - F z^-D) r.
+// What is left is the pluck itself, already coloured by that bass's pickup and electronics. Played into the loop it
+// gives back the recording's attack exactly; after that the fitted physics carries the note. Kept for 3 periods
+// (at least 45 ms), then faded.
+inline std::vector<float> extractExcitation(const int16_t* pcm, size_t n, double rate, double f0, double sigA) {
+    StringPlane pl; pl.alloc();
+    pl.tune(f0, rate, 0.21, sigA, dispersionCoef(f0, rate, 1.0)); // the recordings' own measured string
+    size_t len = std::min(n, size_t(std::max(0.045, 3.0 / f0) * rate));
+    std::vector<float> x(len);
+    for (size_t i = 0; i < len; ++i) {
+        float r = pcm[i] * (1.0f / 32768), y = pl.read(int(i), 1.0f);
+        pl.buf[i & (StringPlane::kLen - 1)] = r;
+        x[i] = r - y;
+    }
+    size_t fade = len * 3 / 10;
+    for (size_t i = 0; i < fade; ++i) x[len - 1 - i] *= 0.5f - 0.5f * std::cos(3.14159265f * float(i) / float(fade));
+    return x;
+}
 
 } // namespace fdn

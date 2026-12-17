@@ -208,7 +208,10 @@ FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEdito
     }
     legato.setTooltip("Overlapping notes up to 4 semitones apart become hammer-ons and pull-offs");
     open.setTooltip("Always use an open string when the note has one");
-    for (auto* b : {&legato, &open, &ampOn}) addAndMakeVisible(*b);
+    modeled.setTooltip("Each recorded pluck drives a string model fitted to the recordings: real attack, endless natural sustain, beating, true palm mutes");
+    modeled.setColour(ToggleButton::textColourId, vrfx::textOnChrome);
+    for (auto* b : {&legato, &open, &ampOn, &modeled}) addAndMakeVisible(*b);
+    modeledA = std::make_unique<BA>(ps, "modeled", modeled);
     legatoA = std::make_unique<BA>(ps, "legato", legato);
     openA = std::make_unique<BA>(ps, "openStrings", open);
     ampA = std::make_unique<BA>(ps, "ampOn", ampOn);
@@ -305,7 +308,9 @@ void FoundationEditor::resized() {
     auto hr = head.reduced(18, 38);
     preview.setBounds(hr.removeFromRight(150));
     hr.removeFromRight(14);
-    sampleStatus.setBounds(hr.removeFromRight(300));
+    sampleStatus.setBounds(hr.removeFromRight(260));
+    hr.removeFromRight(10);
+    modeled.setBounds(hr.removeFromRight(180));
     r.removeFromTop(12);
     playNeck.setBounds(r);
     photoArea = r.removeFromLeft(270);

@@ -1,4 +1,4 @@
-// One vibrating string: a digital waveguide (delay line + loss + stiffness filters) plucked by an
+// One vibrating string: a digital waveguide (two planes, each a delay line + measured loss + measured stiffness) plucked by an
 // articulation-shaped pulse and read by magnetic pickup position(s).
 #pragma once
 #include "Models.h"
@@ -42,11 +42,12 @@ struct NoteParams {
     float noise = 0.5f;    // finger/fret noise amount 0..1
     uint32_t seed = 1;     // per-note variation (round robin feel)
     const SampleBank* bank = nullptr; // recordings to play; null = pure waveguide
+    bool modeled = false;  // pluck the fitted string model with each recording's own pluck instead of playing the recording
 };
 
 class Voice {
 public:
-    static constexpr int kLen = 8192; // > one period of B0 at 192 kHz with 2 semitones of bend
+    static constexpr int kLen = StringPlane::kLen;
 
     void prepare(double sampleRate) { // the delay lines live on the heap: an engine is small enough for any stack
         sr = sampleRate;
@@ -135,7 +136,7 @@ public:
         setSustain(true);
         retune(bend);
         if (smp) {
-            smpRel = t60Mul(releaseSec);
+            smpRel = modeled ? 1.0f : t60Mul(releaseSec); // modeled: the damped string releases itself
             // The real string-release noise: not every note, and never the same level twice (Noise knob sets the amount).
             if (relSmp && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()); relFade = 1; }
             return;
@@ -159,10 +160,11 @@ public:
         ++age;
         if (smp) {
             float x = sampleTick();
-            if (steelG > 0) x += steelG * steelHp[1].process(steelHp[0].process(waveguide())); // new steels: the string model's ring above the recording's dull top
+            if (steelG > 0 && !modeled) x += steelG * steelHp[1].process(steelHp[0].process(waveguide())); // new steels: the string model's ring above the recording's dull top
             (pBus ? pOut : smpOut) += x;
             if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; } // mute/dead thump, hammer-on tap
-            if (age > uint32_t(sr * 0.02) && smpEnv * loopLev < 1e-5f && rpos < 0) active = false;
+            float lev = modeled ? env * smpEnv : smpEnv * loopLev;
+            if (age > uint32_t(sr * 0.02) && lev < 1e-5f && rpos < 0) active = false;
             return;
         }
         synth += waveguide();
@@ -213,9 +215,10 @@ private:
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
     Biquad steelHp[2]; float steelG = 0;
-    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f; // calibrated in tests ("steels")
+    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f, kSteelModeled = 12.0f; // calibrated in tests ("steels")
     bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
     float velC = 1; // velocity brightness for single-layer recordings
+    bool modeled = false; double epos = 0, estep = 1;
 
     float t60Mul(float sec) const { return std::pow(10.0f, -3.0f / (std::max(sec, 0.003f) * float(sr))); }
     static float hermite(const Sample& s, double pos) {
@@ -243,7 +246,10 @@ private:
             default: break;
         }
         // The P basses play a real P bass for fingers and slaps.
-        bool pRec = bass->pRecordings && (artic == Artic::Finger || artic == Artic::Slap) && !np.bank->set[int(SampleSet::PFinger)].empty();
+        modeled = np.modeled;
+        if (modeled && artic == Artic::Mute) set = SampleSet::Finger; // a true palm mute: a real pluck on a damped string
+        bool pRec = bass->pRecordings && (artic == Artic::Finger || artic == Artic::Slap || (modeled && artic == Artic::Mute))
+                 && !np.bank->set[int(SampleSet::PFinger)].empty();
         if (pRec) set = SampleSet::PFinger;
         smp = np.bank->find(set, note, pickVel, np.seed);
         if (!smp) return;
@@ -299,34 +305,62 @@ private:
             smpGain *= pop ? 0.72f + 0.3f * vel : 0.62f + 0.25f * vel;
             burstEnv = 0; // no synthesized noise
         } else if (artic == Artic::Mute) {
-            sEq[0].set(0, sr, 1100, 0.7); nEq = 1; smpRel = t60Mul(0.7f); smpGain *= 1.3f;
+            if (modeled) smpGain *= 1.3f; // the damped string does the muting; the pluck's click stays
+            else { sEq[0].set(0, sr, 1100, 0.7); nEq = 1; smpRel = t60Mul(0.7f); smpGain *= 1.3f; }
         } else {
             burstEnv = 0; // the recording already has the finger/pick noise
         }
         for (int k = 0; k < nEq; ++k) sEq[k].reset();
+        if (modeled) { epos = 0; estep = step; glide = 0; std::fill(hist.begin(), hist.end(), 0.0f); }
+    }
+
+    // Commuted synthesis: the recording's own pluck (pickup and amp included) into the fitted two-plane string.
+    float modeledTick() {
+        float in = 0;
+        const auto& e = smp->exc;
+        if (epos + 1 < double(e.size())) { size_t i = size_t(epos); float f = float(epos - double(i)); in = e[i] + (e[i + 1] - e[i]) * f; epos += estep; }
+        // new steels: a fresh string's brighter pluck; the low-loss steel string keeps that treble ringing
+        if (steelG > 0) in += steelG * kSteelModeled * steelHp[1].process(steelHp[0].process(in)); // the recorded pluck's own top, lifted
+        float gl = std::exp2(-glideCents * (1.0f / 1200.0f));
+        glideCents *= glideDecay;
+        float out = 0;
+        for (int p = 0; p < 2; ++p) { // each plane gets its share of the pluck; the pickup hears both
+            float yp = pl[p].read(w, gl);
+            if (yp > buzz) yp = buzz + (yp - buzz) * 0.3f;
+            float v = yp + in * exW[p];
+            pl[p].buf[size_t(w)] = v;
+            out += v * exW[p];
+        }
+        w = (w + 1) & (kLen - 1);
+        float a = std::fabs(out); env = a > env ? a : env * 0.9995f;
+        return out;
     }
 
     float sampleTick() {
         float out = 0;
         if (smpEnv > 1e-6f && smp) {
-            bool moved = glide > 1e-4f; // hard hits start sharp and settle (string tension)
-            if (moved) glide *= glideMul;
-            if (curSemi != tgtSemi) { // legato / bend: glide over ~4 ms
-                curSemi += (tgtSemi - curSemi) * (1 - std::exp(-1.0f / float(0.004 * sr)));
-                if (std::fabs(tgtSemi - curSemi) < 1e-4f) curSemi = tgtSemi;
-                moved = true;
-            }
-            if (moved) step = std::exp2((curSemi + glide) / 12.0) * smp->rate / sr;
-            double len = double(smp->pcm.size());
-            if (smp->loopEnd > smp->loopStart) {
-                if (spos >= smp->loopEnd) spos -= smp->loopEnd - smp->loopStart;
-                if (spos >= smp->loopStart) {
-                    loopLev *= loopMul; // keep the measured decay going past the recording
-                    if ((++ctl & 31) == 0) { darkT += 32.0f / float(sr); lpC = 1 - std::exp(-2 * kPi * std::max(350.0f, darkHz * std::exp(-darkT / darkTau)) / float(sr)); }
+            float x;
+            if (modeled) x = modeledTick() * smpGain;
+            else {
+                bool moved = glide > 1e-4f; // hard hits start sharp and settle (string tension)
+                if (moved) glide *= glideMul;
+                if (curSemi != tgtSemi) { // legato / bend: glide over ~4 ms
+                    curSemi += (tgtSemi - curSemi) * (1 - std::exp(-1.0f / float(0.004 * sr)));
+                    if (std::fabs(tgtSemi - curSemi) < 1e-4f) curSemi = tgtSemi;
+                    moved = true;
                 }
-            } else if (spos >= len) { smpEnv = 0; }
-            float x = hermite(*smp, spos) * smpGain;
-            spos += step;
+                if (moved) step = std::exp2((curSemi + glide) / 12.0) * smp->rate / sr;
+                double len = double(smp->pcm.size());
+                if (smp->loopEnd > smp->loopStart) {
+                    if (spos >= smp->loopEnd) spos -= smp->loopEnd - smp->loopStart;
+                    if (spos >= smp->loopStart) {
+                        loopLev *= loopMul; // keep the measured decay going past the recording
+                        if ((++ctl & 31) == 0) { darkT += 32.0f / float(sr); lpC = 1 - std::exp(-2 * kPi * std::max(350.0f, darkHz * std::exp(-darkT / darkTau)) / float(sr)); }
+                    }
+                } else if (spos >= len) { smpEnv = 0; }
+                x = hermite(*smp, spos) * smpGain;
+                spos += step;
+            }
             if (atkMix > 1e-3f) {
                 x = (x + atkMix * (atkEq.process(x) - x)) * (1 + atkPunch * atkMix);
                 atkMix *= atkDecay;
@@ -347,36 +381,14 @@ private:
         return out;
     }
 
-    static constexpr int kExc = 4096, kAp = 4;
+    static constexpr int kExc = 4096;
     double sr = 48000;
     const BassModel* bass = nullptr;
     int str = 0, fret = 0, note = 0;
     Artic artic = Artic::Finger;
     float vel = 0.8f, noiseAmt = 0.5f;
-    // One plane of vibration: delay line, the measured loss, the measured stiffness.
-    struct Plane {
-        std::vector<float> buf; float ap[kAp][2];
-        LossFilter loss;
-        float delay = 100, apC = 0;
-        void reset() { std::fill(buf.begin(), buf.end(), 0.0f); std::memset(ap, 0, sizeof ap); loss.reset(); }
-        float read(int w, float glide) {
-            float D = delay * glide, fl = std::floor(D), f = D - fl + 1; int i = int(fl) - 1;
-            float h0 = -(f - 1) * (f - 2) * (f - 3) / 6, h1 = f * (f - 2) * (f - 3) / 2, h2 = -f * (f - 1) * (f - 3) / 2, h3 = f * (f - 1) * (f - 2) / 6;
-            auto at = [&](int d) { return buf[(w - d) & (kLen - 1)]; };
-            float y = loss.process(h0 * at(i) + h1 * at(i + 1) + h2 * at(i + 2) + h3 * at(i + 3));
-            for (auto& a : ap) { float o = apC * y + a[0] - apC * a[1]; a[0] = y; a[1] = o; y = o; }
-            return y;
-        }
-        void tune(double f, double sr, double base, double sigA, float c) { // loop length = period minus the filters' phase delay
-            loss.design(f, sr, base, sigA); apC = c;
-            double w0 = 2 * 3.14159265358979 * f / sr;
-            std::complex<double> z1 = std::polar(1.0, -w0);
-            std::complex<double> H = loss.response(w0) * std::pow((double(c) + z1) / (1.0 + double(c) * z1), kAp);
-            delay = float(std::clamp(sr / f + std::arg(H) / w0, 2.0, kLen - 8.0));
-        }
-    };
     // [0] parallel to the body; [1] towards the pickups: it works the bridge harder, so it dies sooner.
-    Plane pl[2];
+    StringPlane pl[2];
     float exW[2] = {1, 0}, planeHz = 0.15f;
     std::vector<float> hist, exc;
     int w = 0, hw = 0, excPos = 0, excLen = 0;
@@ -404,7 +416,8 @@ private:
             float s0 = 6.9078f / t60Low, s2 = 6.9078f / t60At2k, k = std::pow(2000.0f, 0.9f) - std::pow(41.2f, 0.9f);
             sigA = std::max(0.0f, (s2 - s0) / k); sigBase = s0 - sigA * std::pow(41.2f, 0.9f);
         };
-        sigA = 0.0035f * (0.10f / m.hfRatio) * (str == 0 ? 1.25f : 1.0f); // thickest string loses treble fastest
+        // measured: 0.0035 on the real P bass, 0.0045 on the Black And Blue basses the other models are voiced from
+        sigA = (m.pRecordings ? 0.0035f : 0.0045f) * (0.10f / m.hfRatio) * (str == 0 ? 1.25f : 1.0f); // thickest string loses treble fastest
         sigBase = 6.9078f / (3.0f * m.t60);                                  // the air-and-bridge floor under the low notes
         if (artic == Artic::Mute) law(0.55f, 0.05f);
         if (artic == Artic::Dead) law(0.05f, 0.012f);

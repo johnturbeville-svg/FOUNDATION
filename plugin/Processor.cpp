@@ -29,6 +29,7 @@ static AudioProcessorValueTreeState::ParameterLayout layout() {
         std::make_unique<APF>(ParameterID{"release", 1}, "Release", NormalisableRange<float>(0.03f, 1.0f, 0, 0.5f), 0.12f,
                                     AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) { return String(v, 2) + " s"; })),
         std::make_unique<APB>(ParameterID{"ampOn", 1}, "Amp", true),
+        std::make_unique<APB>(ParameterID{"modeled", 1}, "Modeled strings", false),
         db("drive", "Drive", 0, 24, 0), db("low", "Bass", -12, 12, 0), db("lowMid", "Low mid", -12, 12, 0),
         db("hiMid", "High mid", -12, 12, 0), db("high", "Treble", -12, 12, 0),
         knob("comp", "Compressor", 0.3f), db("output", "Output", -24, 12, 0),
@@ -57,6 +58,7 @@ void FoundationProcessor::pushSettings() {
     s.bass = int(p("bass"));
     s.artic = fdn::Artic(int(p("artic"))); // the engine keeps a key switch until this selector moves
     s.legato = p("legato") > 0.5f;
+    s.modeled = p("modeled") > 0.5f;
     s.fret.position = int(p("position"));
     s.fret.lowString = int(p("lowString"));
     s.fret.highString = int(p("highString"));

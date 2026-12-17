@@ -13,6 +13,7 @@ struct EngineSettings {
     int velLo = 1, velHi = 127;
     float noise = 0.5f, blend = 0.5f, tone = 0.75f, releaseSec = 0.12f;
     bool legato = true;
+    bool modeled = false; // modeled strings: real plucks into the fitted string model (see Voice::modeledTick)
 };
 
 constexpr int kKeySwitchLo = 12; // C-1..E-1 (MIDI 12..16): Finger, Pick, Slap/Pop, Mute, Dead
@@ -25,6 +26,7 @@ public:
     void prepare(double sampleRate) {
         sr = sampleRate;
         for (auto& v : voices) v.prepare(sr);
+        for (auto& o : openStr) o.alloc();
         for (int i = 0; i < 128; ++i) { voiceOf[i] = -1; held[i] = sustained[i] = false; }
         lastTone = -1;
         coil.reset(); for (auto& f : eq) f.reset(); for (auto& f : peq) f.reset();
@@ -69,7 +71,7 @@ public:
             uint32_t best = 0;
             for (int i = 0; i < kVoices; ++i) if (voices[i].ageSamples() >= best) { best = voices[i].ageSamples(); slot = i; }
         }
-        NoteParams np{a, v, set.noise, ++seed, bank.load()};
+        NoteParams np{a, v, set.noise, ++seed, bank.load(), set.modeled};
         voices[slot].pickupBlend = set.blend;
         voices[slot].pluck(m, c.string, c.fret, midi, bend, np);
         voiceOf[midi] = slot; prevNote[slot] = -1;
@@ -110,10 +112,35 @@ public:
             // the real P bass: only the strings' treble change and the tone knob
             peq[0].set(4, sr, 2500, 0.7, vo.pHighDb);
             peq[1].set(0, sr, vo.pLpHz * (0.25f + 0.75f * t) * (slapping ? 1.6f : 1.0f), 0.7);
+            for (int k = 0; k < m.numStrings; ++k) { // the open strings, with the same measured physics as the played ones
+                float f = midiToHz(float(m.open[k]));
+                openStr[k].tune(f, sr, 6.9078 / (3.0 * m.t60), (m.pRecordings ? 0.0035 : 0.0045) * (0.10 / m.hfRatio) * (k == 0 ? 1.25 : 1.0), dispersionCoef(f, sr, m.disp / 0.34));
+            }
         }
+        // Modeled strings: the strings nobody is playing ring along through the bridge (the recordings already have this).
+        bool symp = set.modeled;
+        int busy[5]; heldFrets(busy);
+        if (symp) for (int k = 0; k < m.numStrings; ++k) if (busy[k] >= 0 && !openBusy[k]) openStr[k].reset();
+        bool anyHeld = false;
+        for (int k = 0; k < 5; ++k) { openBusy[k] = busy[k] >= 0; anyHeld |= openBusy[k]; }
+        const float handMul = anyHeld ? 1.0f : std::pow(10.0f, -3.0f / (0.6f * float(sr))); // nothing held: the hands mute the strings (t60 0.6 s)
+        if (anyHeld) sympEnv = 1;
+        if (symp && sympEnv < 1e-4f) { for (int k = 0; k < m.numStrings; ++k) openStr[k].reset(); sympEnv = 0; }
         for (int i = 0; i < n; ++i) {
             float s = 0, r = 0, p = 0;
             for (auto& v : voices) v.process(s, r, p);
+            if (symp) {
+                float in = (r + p) * kSympIn, y = 0;
+                for (int k = 0; k < m.numStrings; ++k) {
+                    if (openBusy[k]) continue;
+                    float o = openStr[k].read(ow, 1.0f);
+                    openStr[k].buf[size_t(ow)] = o + (k == 0 ? in : in * 0.1f); // the hands rest on the higher strings
+                    y += o;
+                }
+                ow = (ow + 1) & (StringPlane::kLen - 1);
+                (m.pRecordings ? p : r) += y * kSympOut * sympEnv;
+                sympEnv *= handMul;
+            }
             for (auto& f : eq) r = f.process(r);
             for (auto& f : peq) p = f.process(p);
             out[i] = coil.process(s) * 0.16f + (r + p * 0.4f) * kSampleGain; // the P recordings are ~8 dB hotter
@@ -131,6 +158,10 @@ private:
     int lastBass = -1;
     uint32_t seed = 0;
     Biquad coil, eq[4], peq[2];
+    StringPlane openStr[5]; bool openBusy[5] = {}; int ow = 0; float sympEnv = 1;
+    // Coupling: an open string whose partial coincides with the played note builds up to ~25 dB under it (an open E at the
+    // played partial's frequency has a loop gain of ~f0/sigma ~ +39 dB, so the input is -64 dB); the rest stays faint.
+    static constexpr float kSympIn = 0.00064f, kSympOut = 1.0f;
     float lastBlend = -1;
     bool lastSlap = false;
     std::atomic<const SampleBank*> bank{nullptr};

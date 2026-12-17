@@ -1,6 +1,7 @@
 // Renders demo riffs to WAV for every bass and articulation: render <outdir> [samples dir]
 // With a samples dir the hybrid (recorded) engine plays; without it, the pure waveguide.
-// One dry note, for measuring the model against a recording: render note <bass> <artic> <midi> <vel 1-127> <sec> <out.wav> [samples]
+// One dry note, for measuring the model against a recording: render note <bass> <artic> <midi> <vel 1-127> <sec> <out.wav> [samples [modeled]]
+// A third argument "modeled" renders the riffs with the modeled strings.
 #include "../dsp/Amp.h"
 #include "../dsp/Riffs.h"
 #include "../plugin/SampleLoader.h"
@@ -24,12 +25,12 @@ static void writeWav(const std::string& path, const std::vector<float>& x, int s
 }
 
 static int renderNote(int argc, char** argv) {
-    if (argc < 8) { std::printf("render note <bass> <artic> <midi> <vel> <sec> <out.wav> [samples]\n"); return 1; }
+    if (argc < 8) { std::printf("render note <bass> <artic> <midi> <vel> <sec> <out.wav> [samples [modeled]]\n"); return 1; }
     std::unique_ptr<SampleBank> bank;
     if (argc > 8) bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[8]));
     const int sr = 48000;
     Engine e; e.prepare(sr); e.setSampleBank(bank.get());
-    EngineSettings s; s.bass = std::atoi(argv[2]); s.artic = Artic(std::atoi(argv[3])); e.setSettings(s);
+    EngineSettings s; s.bass = std::atoi(argv[2]); s.artic = Artic(std::atoi(argv[3])); s.modeled = argc > 9; e.setSettings(s);
     std::vector<float> out(size_t(std::atof(argv[6]) * sr));
     e.noteOn(std::atoi(argv[4]), std::atoi(argv[5]));
     for (size_t pos = 0; pos < out.size(); pos += 256) e.render(&out[pos], int(std::min<size_t>(256, out.size() - pos)));
@@ -51,7 +52,7 @@ int main(int argc, char** argv) {
     for (int b = 0; b < kNumBasses; ++b)
         for (int a = 0; a < 4; ++a) {
             Engine e; e.prepare(sr); e.setSampleBank(bank.get()); Amp amp; amp.prepare(sr);
-            EngineSettings s; s.bass = b; s.artic = arts[a]; s.fret.position = a == 2 ? 0 : 3; e.setSettings(s);
+            EngineSettings s; s.bass = b; s.artic = arts[a]; s.fret.position = a == 2 ? 0 : 3; s.modeled = argc > 3; e.setSettings(s);
             AmpSettings as; as.comp = 0.35f; amp.set(as);
             RiffPlayer p; p.start(a == 2 ? slapRiff() : grooveRiff(), sr);
             std::vector<float> out(size_t((p.lengthSec(sr) + 1.0) * sr));

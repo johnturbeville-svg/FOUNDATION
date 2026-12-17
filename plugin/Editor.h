@@ -55,13 +55,13 @@ private:
     LogoBar logo{"FOUNDATION"};
     juce::TooltipWindow tips{this};
     juce::TextButton bass[fdn::kNumBasses], artic[5];
-    juce::ToggleButton legato{"Hammer-ons"}, open{"Open strings"}, ampOn{"Amp on"};
+    juce::ToggleButton legato{"Hammer-ons"}, open{"Open strings"}, ampOn{"Amp on"}, modeled{"Modeled strings"};
     juce::Slider position;
     juce::Label positionLabel, lowLabel, highLabel;
     juce::ComboBox lowString, highString;
     Fretboard fretboard{proc};
     Knob knobs[13];
-    std::unique_ptr<BA> legatoA, openA, ampA;
+    std::unique_ptr<BA> legatoA, openA, ampA, modeledA;
     std::unique_ptr<SA> positionA;
     std::unique_ptr<CA> lowA, highA;
     juce::Rectangle<int> sections[4], photoArea;

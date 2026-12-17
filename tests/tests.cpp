@@ -15,9 +15,9 @@ static std::vector<float> render(Engine& e, double sr, double sec) {
     return y;
 }
 static const SampleBank* gBank = nullptr; // set for the hybrid checks
-static std::vector<float> note(int bass, Artic a, int midi, int vel, double sr = 48000, double sec = 2, FretSettings fs = {}) {
+static std::vector<float> note(int bass, Artic a, int midi, int vel, double sr = 48000, double sec = 2, FretSettings fs = {}, bool modeled = false) {
     Engine e; e.prepare(sr); e.setSampleBank(gBank);
-    EngineSettings s; s.bass = bass; s.artic = a; s.fret = fs; s.noise = 0; e.setSettings(s);
+    EngineSettings s; s.bass = bass; s.artic = a; s.fret = fs; s.noise = 0; s.modeled = modeled; e.setSettings(s);
     e.noteOn(midi, vel);
     return render(e, sr, sec);
 }
@@ -53,6 +53,12 @@ static float band(const std::vector<float>& y, double sr, double t0, double f1, 
     return rms(z, sr, t0, t0 + 0.2);
 }
 static float cents(float a, float b) { return 1200 * std::log2(a / b); }
+// Level of one frequency over a window (Hann-weighted Goertzel), for partials and sympathetic strings.
+static float tone(const std::vector<float>& y, double sr, double t0, double len, double f) {
+    size_t a = size_t(t0 * sr), N = size_t(len * sr); double c = 2 * std::cos(2 * 3.14159265358979 * f / sr), s1 = 0, s2 = 0;
+    for (size_t i = 0; i < N; ++i) { double h = 0.5 - 0.5 * std::cos(2 * 3.14159265358979 * i / N), s0 = h * y[a + i] + c * s1 - s2; s2 = s1; s1 = s0; }
+    return float(std::sqrt(std::max(0.0, s1 * s1 + s2 * s2 - c * s1 * s2)) / N);
+}
 
 int main(int argc, char** argv) {
     // Fretboard: the hand window decides the string, as a bass player would.
@@ -187,6 +193,50 @@ int main(int argc, char** argv) {
         e.noteOff(40); e.heldFrets(hf);
         CHECK(hf[0] == -1, "released note still shown");
     }
+    // String physics fitted to the recordings (dsp/StringMath.h).
+    for (double srT : {44100.0, 96000.0})
+        for (double f0 : {41.2, 110.0, 330.0}) { // loss filter: every partial decays at the measured rate
+            LossFilter L; L.design(f0, srT, 0.21, 0.0035);
+            float worst = 0, top = -1e9f;
+            for (double f = f0; f < 8000; f *= 1.07) {
+                double want = 0.21 + 0.0035 * std::pow(f, 0.9), got = -std::log(std::abs(L.response(2 * 3.14159265358979 * f / srT))) * f0;
+                worst = std::max(worst, float(std::fabs(got / want - 1)));
+            }
+            for (int n = 0; n <= 100; ++n) top = std::max(top, db(float(std::abs(L.response(3.14159265358979 * n / 100)))));
+            CHECK(worst < 0.2f && top <= 0, "loss filter f0 %.0f sr %.0f: worst decay error %.0f%%, max gain %.4f dB", f0, srT, 100 * worst, top);
+        }
+    for (double f0 : {55.0, 110.0, 220.0}) { // stiffness: partials stretched as measured, B = 3.9e-9 f0^2
+        const double srT = 48000, B = 3.9e-9 * f0 * f0, kPiD = 3.14159265358979;
+        StringPlane pl; pl.tune(f0, srT, 0.21, 0.0035, dispersionCoef(f0, srT, 1.0));
+        auto phase = [&](double w) { // round-trip phase lag of the loop
+            std::complex<double> z1 = std::polar(1.0, -w), ap = (double(pl.apC) + z1) / (1.0 + double(pl.apC) * z1);
+            return w * pl.delay - std::arg(pl.loss.response(w)) - 4 * std::arg(ap);
+        };
+        float worst = 0;
+        for (int k = 1; k * f0 < 2500; ++k) {
+            double lo = 0.5 * k * 2 * kPiD * f0 / srT, hi = 1.5 * k * 2 * kPiD * f0 / srT;
+            for (int it = 0; it < 60; ++it) { double m = 0.5 * (lo + hi); (phase(m) < 2 * kPiD * k ? lo : hi) = m; }
+            worst = std::max(worst, std::fabs(cents(float(lo * srT / (2 * kPiD)), float(k * f0 * std::sqrt(1 + B * k * k)))));
+        }
+        CHECK(worst < 5, "stiffness f0 %.0f: a partial is %.1f cents off the measured stretch", f0, worst);
+    }
+    { // commuted synthesis: a pluck through a known string comes back out of the extraction
+        const double srT = 44100, f0 = 82.4;
+        StringPlane pl; pl.alloc(); pl.tune(f0, srT, 0.21, 0.0035, dispersionCoef(f0, srT, 1.0));
+        std::vector<float> x(200), r(static_cast<size_t>(srT));
+        for (size_t i = 0; i < x.size(); ++i) x[i] = 0.4f * std::sin(3.14159265f * float(i) / float(x.size()));
+        std::vector<int16_t> pcm(r.size());
+        for (size_t i = 0; i < r.size(); ++i) {
+            float v = pl.read(int(i), 1.0f) + (i < x.size() ? x[i] : 0.0f);
+            pl.buf[i & (StringPlane::kLen - 1)] = v; pcm[i] = int16_t(std::lround(v * 32768));
+        }
+        auto e = extractExcitation(pcm.data(), pcm.size(), srT, f0, 0.0035);
+        double err = 0, sig = 0, tail = 0;
+        for (size_t i = 0; i < e.size(); ++i) { float want = i < x.size() ? x[i] : 0.0f; (i < x.size() ? err : tail) += (e[i] - want) * (e[i] - want); sig += want * want; }
+        CHECK(db(float(std::sqrt(err / sig))) < -50 && db(float(std::sqrt(tail / sig))) < -50, "excitation round trip: %.1f dB error, %.1f dB tail",
+              db(float(std::sqrt(err / sig))), db(float(std::sqrt(tail / sig))));
+    }
+
     // Hybrid engine: real recordings, looped and repitched. Needs the sample pack: foundation_tests <samples dir>
     std::unique_ptr<SampleBank> bank;
     if (argc > 1) {
@@ -258,8 +308,39 @@ int main(int argc, char** argv) {
                 CHECK(std::fabs(te - tr) < 6, "'74 P treble %.1f dB off the raw P bass", te - tr);
             }
         }
+        { // modeled strings: real plucks into the fitted string
+            for (int b : {P74, J69}) {
+                auto m = note(b, Artic::Finger, 40, 110, sr, 4.5, {}, true), r = note(b, Artic::Finger, 40, 110, sr, 1.5);
+                float d = db(rms(m, sr, 0.05, 1.0) / rms(r, sr, 0.05, 1.0)), sus = db(rms(m, sr, 4.0, 4.5) / rms(m, sr, 0.05, 0.3));
+                CHECK(std::fabs(d) < 3, "modeled level vs recording %+.1f dB (bass %d)", d, b);
+                CHECK(sus > -45 && sus < -10, "modeled sustain at 4 s %.1f dB (bass %d)", sus, b);
+            }
+            for (int midi = 28; midi <= 60; midi += 4) {
+                float c = cents(pitchHz(note(P74, Artic::Finger, midi, 100, sr, 1.2, {}, true), sr, midiToHz(float(midi))), midiToHz(float(midi)));
+                CHECK(std::fabs(c) < 5, "modeled pitch midi %d off %.1f cents", midi, c);
+            }
+            auto fi = note(P74, Artic::Finger, 40, 110, sr, 1, {}, true), mu = note(P74, Artic::Mute, 40, 110, sr, 1, {}, true);
+            CHECK(db(rms(mu, sr, 0.4, 0.5) / rms(fi, sr, 0.4, 0.5)) < -20, "palm mute does not damp: %.1f dB", db(rms(mu, sr, 0.4, 0.5) / rms(fi, sr, 0.4, 0.5)));
+            // open strings ring along: E2 fretted on the D string wakes the open low E (its 2nd partial), which rings on just after
+            // the note is let go until the hands mute it; and a sympathetic string never swamps the note it rides on
+            float sy;
+            {
+                Engine e; e.prepare(sr); e.setSampleBank(gBank); EngineSettings s; s.noise = 0; s.modeled = true; e.setSettings(s);
+                e.noteOn(40, 110); auto on = render(e, sr, 1.0); e.noteOff(40); auto off = render(e, sr, 3.0);
+                sy = db(tone(off, sr, 0.05, 0.15, 82.4) / tone(on, sr, 0.3, 0.6, 82.4));
+                CHECK(db(rms(off, sr, 2.5, 3.0) / rms(on, sr, 0.1, 0.4)) < -70, "the hands do not mute the open strings after the note");
+            }
+            auto d3 = note(P74, Artic::Finger, 50, 110, sr, 3, {}, true);
+            float hold = db(rms(d3, sr, 2.5, 3.0) / rms(d3, sr, 0.05, 0.3));
+            CHECK(sy > -65 && sy < -15, "open E rings just after E2 is let go: %.1f dB", sy);
+            CHECK(hold < -8, "sympathetic strings hold the note up: %.1f dB at 2.5 s", hold);
+            auto st = note(P74Steel, Artic::Finger, 40, 110, sr, 1, {}, true), p = note(P74, Artic::Finger, 40, 110, sr, 1, {}, true);
+            float zing = db(band(st, sr, 0.5, 3000, 6000) / band(p, sr, 0.5, 3000, 6000));
+            CHECK(zing > 10, "modeled steels zing %.1f dB over the '74 P at 0.5 s", zing);
+            std::printf("modeled: open E rings on %.1f dB after E2 is let go, steels %+.1f dB at 3-6 kHz\n", sy, zing);
+        }
         { // peak level sane
-            float pk = 0; for (Artic a : {Artic::Finger, Artic::Pick, Artic::Slap, Artic::Pop, Artic::Mute, Artic::Dead}) for (float v : note(P74, a, 28, 127, sr, 0.5)) pk = std::max(pk, std::fabs(v));
+            float pk = 0; for (Artic a : {Artic::Finger, Artic::Pick, Artic::Slap, Artic::Pop, Artic::Mute, Artic::Dead}) for (bool md : {false, true}) for (float v : note(P74, a, 28, 127, sr, 0.5, {}, md)) pk = std::max(pk, std::fabs(v));
             CHECK(pk > 0.1f && pk < 1.0f, "sampled peak %.2f", pk);
         }
     }
