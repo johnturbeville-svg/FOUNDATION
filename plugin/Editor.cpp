@@ -171,6 +171,12 @@ void Fretboard::paint(Graphics& g) {
         g.setFont(FontOptions(16.0f, Font::bold));
         g.drawText(nm[m.numStrings == 5 ? s : s + 1], names.withY(y - 10).withHeight(20), Justification::centred);
         if (use && fs.openStrings) { g.setColour(col::window); g.drawEllipse(neck.getX() + 5, y - 6, 12, 12, 2.5f); }
+        int f = proc.shownFret[s].load(); // the sounding note on this string, from any MIDI source
+        if (f >= 0) {
+            float x = f == 0 ? neck.getX() + 11 : (fretX(neck, f - 1.0f) + fretX(neck, float(f))) / 2;
+            g.setColour(vrfx::ledOn.withAlpha(0.35f)); g.fillEllipse(x - 10, y - 10, 20, 20);
+            g.setColour(vrfx::ledOn); g.fillEllipse(x - 6, y - 6, 12, 12);
+        }
     }
 }
 
