@@ -1,5 +1,6 @@
 // Renders demo riffs to WAV for every bass and articulation: render <outdir> [samples dir]
 // With a samples dir the hybrid (recorded) engine plays; without it, the pure waveguide.
+// One dry note, for measuring the model against a recording: render note <bass> <artic> <midi> <vel 1-127> <sec> <out.wav> [samples]
 #include "../dsp/Amp.h"
 #include "../dsp/Riffs.h"
 #include "../plugin/SampleLoader.h"
@@ -22,7 +23,22 @@ static void writeWav(const std::string& path, const std::vector<float>& x, int s
     std::fclose(f);
 }
 
+static int renderNote(int argc, char** argv) {
+    if (argc < 8) { std::printf("render note <bass> <artic> <midi> <vel> <sec> <out.wav> [samples]\n"); return 1; }
+    std::unique_ptr<SampleBank> bank;
+    if (argc > 8) bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[8]));
+    const int sr = 48000;
+    Engine e; e.prepare(sr); e.setSampleBank(bank.get());
+    EngineSettings s; s.bass = std::atoi(argv[2]); s.artic = Artic(std::atoi(argv[3])); e.setSettings(s);
+    std::vector<float> out(size_t(std::atof(argv[6]) * sr));
+    e.noteOn(std::atoi(argv[4]), std::atoi(argv[5]));
+    for (size_t pos = 0; pos < out.size(); pos += 256) e.render(&out[pos], int(std::min<size_t>(256, out.size() - pos)));
+    writeWav(argv[7], out, sr);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "note") return renderNote(argc, argv);
     std::string dir = argc > 1 ? argv[1] : ".";
     std::unique_ptr<SampleBank> bank;
     if (argc > 2) {

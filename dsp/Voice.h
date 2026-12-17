@@ -3,6 +3,7 @@
 #pragma once
 #include "Models.h"
 #include "Samples.h"
+#include "StringMath.h"
 #include <algorithm>
 #include <complex>
 #include <cstring>
@@ -49,7 +50,7 @@ public:
     void prepare(double sampleRate) { sr = sampleRate; reset(); }
     void reset() {
         std::memset(loop, 0, sizeof loop); std::memset(hist, 0, sizeof hist); std::memset(ap, 0, sizeof ap);
-        w = hw = excPos = excLen = 0; lossZ = integ = env = 0; active = released = false; age = 0;
+        w = hw = excPos = excLen = 0; loss.reset(); integ = env = 0; active = released = false; age = 0;
         burst.reset(); burstEnv = 0;
     }
 
@@ -169,8 +170,8 @@ private:
         float h0 = -(f - 1) * (f - 2) * (f - 3) / 6, h1 = f * (f - 2) * (f - 3) / 2, h2 = -f * (f - 1) * (f - 3) / 2, h3 = f * (f - 1) * (f - 2) / 6;
         auto at = [&](int d) { return loop[(w - d) & (kLen - 1)]; };
         float y = h0 * at(i) + h1 * at(i + 1) + h2 * at(i + 2) + h3 * at(i + 3);
-        // Loss: one-pole lowpass (frequency-dependent decay), then stiffness allpasses.
-        lossZ = lossB * y + lossA * lossZ; y = lossZ;
+        // Loss fitted to the recordings' per-partial decay, then the stiffness allpasses.
+        y = loss.process(y);
         for (int k = 0; k < kAp; ++k) { float o = apC * y + ap[k][0] - apC * ap[k][1]; ap[k][0] = y; ap[k][1] = o; y = o; }
         if (y > buzz) y = buzz + (y - buzz) * 0.3f; // string touching the frets
         float in = excPos < excLen ? exc[excPos++] : 0.0f;
@@ -348,11 +349,12 @@ private:
     float loop[kLen], hist[kLen], exc[kExc];
     float ap[kAp][2];
     int w = 0, hw = 0, excPos = 0, excLen = 0;
-    float delay = 100, f0 = 100, lossA = 0, lossB = 1, lossZ = 0, apC = 0, buzz = 1e9f;
+    float delay = 100, f0 = 100, apC = 0, buzz = 1e9f;
+    LossFilter loss;
     float integ = 0, integPole = 0.999f, integGain = 0.01f, env = 0;
     float puN = 10, puB = 4, hbG = 0, blendN = 1, blendB = 0;
     float glideCents = 0, glideDecay = 0.999f, relT60 = 0.12f;
-    float bend = 0, t60Lo = 5, t60Hi = 0.5f;
+    float bend = 0, sigBase = 0.1f, sigA = 0.0072f;
     Biquad burst; float burstEnv = 0, burstDecay = 0.99f;
     Rng rng;
     bool active = false, released = false;
@@ -365,15 +367,18 @@ private:
         burst.set(1, sr, hz, q); burstEnv = level; burstDecay = std::exp(-1.0f / float(decaySec * sr));
     }
 
+    // Decay law (StringMath.h): sigma(f) = sigBase + sigA * f^0.9. P bass (hfRatio 0.10) = the recorded 0.0035.
     void setSustain(bool rel) {
         const BassModel& m = *bass;
-        float f = midiToHz(float(note));
-        float t = m.t60 * std::pow(41.2f / f, 0.55f) * (fret > 0 ? 0.85f : 1.0f);
-        float hi = t * m.hfRatio * (str == 0 ? 0.8f : 1.0f); // thickest string loses treble fastest
-        if (artic == Artic::Mute) { t = 0.55f; hi = 0.05f; }
-        if (artic == Artic::Dead) { t = 0.05f; hi = 0.012f; }
-        if (rel) { t = std::min(t, relT60); hi = std::min(hi, relT60 * 0.3f); }
-        t60Lo = t; t60Hi = hi;
+        auto law = [&](float t60Low, float t60At2k) { // pass through the low E's t60 and the t60 at 2 kHz
+            float s0 = 6.9078f / t60Low, s2 = 6.9078f / t60At2k, k = std::pow(2000.0f, 0.9f) - std::pow(41.2f, 0.9f);
+            sigA = std::max(0.0f, (s2 - s0) / k); sigBase = s0 - sigA * std::pow(41.2f, 0.9f);
+        };
+        sigA = 0.0035f * (0.10f / m.hfRatio) * (str == 0 ? 1.25f : 1.0f); // thickest string loses treble fastest
+        sigBase = 6.9078f / (3.0f * m.t60);                                  // the air-and-bridge floor under the low notes
+        if (artic == Artic::Mute) law(0.55f, 0.05f);
+        if (artic == Artic::Dead) law(0.05f, 0.012f);
+        if (rel) law(relT60, relT60 * 0.3f);
     }
 
     // Loop length = period minus the filters' phase delay at f0, so every note is in tune.
@@ -381,16 +386,11 @@ private:
         const BassModel& m = *bass;
         f0 = midiToHz(note + bendSemis);
         double P = sr / f0;
-        double gLo = std::pow(10.0, -3.0 / (f0 * t60Lo)), gHi = std::pow(10.0, -3.0 / (f0 * t60Hi));
-        double wH = 2 * 3.14159265358979 * std::min(2000.0, 0.4 * sr) / sr, c = std::cos(wH);
-        double r = std::min((gHi / gLo) * (gHi / gLo), 0.999999), a = 0;
-        if (r < 0.999999) { double b = 1 - r * c; a = (b - std::sqrt(std::max(0.0, b * b - (1 - r) * (1 - r)))) / (1 - r); }
-        lossA = float(a); lossB = float(gLo * (1 - a));
-        float stiff = m.disp * (1 + 0.04f * std::max(fret, 0)) * (str == 0 ? 1.2f : 1.0f);
-        apC = -std::min(stiff, 0.6f);
+        loss.design(f0, sr, sigBase, sigA);
+        apC = dispersionCoef(f0, sr, m.disp / 0.34f); // disp: stiffness relative to the measured roundwounds (0.34 = 1x)
         double w0 = 2 * 3.14159265358979 * f0 / sr;
         std::complex<double> z1 = std::polar(1.0, -w0);
-        std::complex<double> H = (1 - a) / (1.0 - a * z1) * std::pow((double(apC) + z1) / (1.0 + double(apC) * z1), kAp);
+        std::complex<double> H = loss.response(w0) * std::pow((double(apC) + z1) / (1.0 + double(apC) * z1), kAp);
         double tau = -std::arg(H) / w0;
         delay = float(std::clamp(P - tau, 2.0, kLen - 8.0));
 
