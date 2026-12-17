@@ -24,7 +24,7 @@ struct BassModel {
     float hfRatio;       // treble sustain relative to t60 (low = flatwound)
     float disp;          // string stiffness (inharmonicity)
     float hbGap = 0;     // humbucker: half the distance between its two coils; 0 = single coil
-    float zingDb = 0;    // extra attack sparkle of brand-new strings
+    float zingDb = 0;    // brand-new steels: attack sparkle, and the string model rings over the recording above 2 kHz
     bool pRecordings = false; // Finger and Slap play the real P-bass recordings
 };
 
@@ -41,7 +41,7 @@ inline const BassModel& model(int b) {
         // The VR.FX bass: Tele-style quilt-top body, two humbuckers (positions measured from the photo), roundwounds.
         {"VR.FX HH", 4, {28, 33, 38, 43, 0}, {0.19f, 0.19f, 0.19f, 0.19f, 0}, 0.092f, false, 2300, 2.6f, 12.0f, 0.10f, 0.33f, 0.0105f},
         // The '74 P freshly strung with new stainless roundwounds: stiffer, longer-ringing treble, crisp attack.
-        {"'74 P Steels", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 3000, 2.4f, 12.0f, 0.20f, 0.36f, 0, 5.0f, true},
+        {"'74 P Steels", 4, {28, 33, 38, 43, 0}, {0.192f, 0.192f, 0.168f, 0.168f, 0}, 0, false, 3000, 2.4f, 12.0f, 0.35f, 0.36f, 0, 5.0f, true},
     };
     return m[b < 0 || b >= kNumBasses ? 0 : b];
 }

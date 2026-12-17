@@ -16,10 +16,11 @@ struct Rng { // tiny deterministic noise, no allocation
 
 struct Biquad {
     float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
-    void set(int type, double sr, double hz, double q, double db = 0) { // RBJ cookbook: 0 LP 1 BP 2 peak 3 lowshelf 4 highshelf
+    void set(int type, double sr, double hz, double q, double db = 0) { // RBJ cookbook: 0 LP 1 BP 2 peak 3 lowshelf 4 highshelf 5 HP
         double w = 2 * 3.14159265358979 * std::fmin(hz, sr * 0.45) / sr, c = std::cos(w), s = std::sin(w), al = s / (2 * q);
         double A = std::pow(10.0, db / 40), B0, B1, B2, A0, A1, A2;
         if (type == 0) { B0 = (1 - c) / 2; B1 = 1 - c; B2 = B0; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; }
+        else if (type == 5) { B0 = (1 + c) / 2; B1 = -(1 + c); B2 = B0; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; }
         else if (type == 1) { B0 = al; B1 = 0; B2 = -al; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; }
         else if (type == 2) { B0 = 1 + al * A; B1 = -2 * c; B2 = 1 - al * A; A0 = 1 + al / A; A1 = -2 * c; A2 = 1 - al / A; }
         else {
@@ -146,7 +147,9 @@ public:
         if (!active) return;
         ++age;
         if (smp) {
-            (pBus ? pOut : smpOut) += sampleTick();
+            float x = sampleTick();
+            if (steelG > 0) x += steelG * steelHp[1].process(steelHp[0].process(waveguide())); // new steels: the string model's ring above the recording's dull top
+            (pBus ? pOut : smpOut) += x;
             if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; } // mute/dead thump, hammer-on tap
             if (age > uint32_t(sr * 0.02) && smpEnv * loopLev < 1e-5f && rpos < 0) active = false;
             return;
@@ -201,6 +204,8 @@ private:
     float u01() { return 0.5f + 0.5f * rng.next(); }
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
     Biquad sEq[3]; int nEq = 0;
+    Biquad steelHp[2]; float steelG = 0;
+    static constexpr float kSteelHz = 2000, kSteelGain = 0.5f; // calibrated in tests ("steels")
     bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
     float velC = 1; // velocity brightness for single-layer recordings
 
@@ -240,6 +245,12 @@ private:
         float layer = float(v127) / float(std::max(smp->vhi, 1));
         smpGain = std::pow(std::min(layer, 1.0f), 0.8f);
         velC = 1; pBus = pRec;
+        steelG = 0;
+        if (bass->zingDb > 0 && artic != Artic::Mute && artic != Artic::Dead) {
+            for (auto& f : steelHp) { f.set(5, sr, kSteelHz, 0.7); f.reset(); }
+            float a = artic == Artic::Finger ? 4.0f : artic == Artic::Pick ? 0.5f : 0.3f; // the model's pick, slap and pop strikes are far hotter than its finger pluck
+            steelG = kSteelGain * a * (pBus ? 1.0f : 0.4f) * std::pow(10.0f, bass->zingDb / 20.0f); // the P bus is mixed 8 dB lower
+        }
         if (pRec) {
             // One take per note: velocity shapes level and brightness, and each pluck varies a little.
             smpGain = std::pow(std::max(vel, 0.05f), 1.1f) * (0.9f + 0.2f * u01());

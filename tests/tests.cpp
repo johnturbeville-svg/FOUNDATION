@@ -241,7 +241,7 @@ int main(int argc, char** argv) {
             // new steel strings: brighter attack, and the treble is still there after 1.5 s
             auto p = note(P74, Artic::Finger, 33, 100, sr, 2), st = note(P74Steel, Artic::Finger, 33, 100, sr, 2);
             float atk = db(band(st, sr, 0.02, 3000, 6000) / band(p, sr, 0.02, 3000, 6000)), late = db(band(st, sr, 1.5, 3000, 6000) / band(p, sr, 1.5, 3000, 6000));
-            CHECK(atk > 5 && late > 5, "steels vs P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB", atk, late);
+            CHECK(atk > 20 && late > 10, "steels vs P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB", atk, late);
             std::printf("steels vs '74 P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB\n", atk, late);
             float sl = centroid(note(P74, Artic::Slap, 33, 110, sr, 1), sr, 0.0, 0.1), fi = centroid(note(P74, Artic::Finger, 33, 110, sr, 1), sr, 0.0, 0.1);
             CHECK(sl > fi * 1.3f, "slap brighter than finger: %.0f vs %.0f", sl, fi);
