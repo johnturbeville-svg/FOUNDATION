@@ -16,7 +16,7 @@ juce_add_plugin(Foundation
     NEEDS_MIDI_INPUT TRUE
     VST3_CATEGORIES Instrument Synth)
 target_sources(Foundation PRIVATE plugin/Processor.cpp plugin/Editor.cpp plugin/VrfxLook.cpp)
-juce_add_binary_data(foundation_assets SOURCES ${CMAKE_SOURCE_DIR}/assets/vrfx-hh-bass.jpg ${CMAKE_SOURCE_DIR}/assets/vrfx-logo.png)
+juce_add_binary_data(foundation_assets SOURCES ${CMAKE_SOURCE_DIR}/assets/vrfx-hh-bass.jpg ${CMAKE_SOURCE_DIR}/assets/vrfx-upright.jpg ${CMAKE_SOURCE_DIR}/assets/vrfx-logo.png)
 set_target_properties(foundation_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(Foundation PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(Foundation

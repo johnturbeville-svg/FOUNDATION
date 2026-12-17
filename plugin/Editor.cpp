@@ -190,6 +190,7 @@ FoundationEditor::FoundationEditor(FoundationProcessor& p) : AudioProcessorEdito
     setLookAndFeel(&look);
     addAndMakeVisible(logo);
     photo = ImageCache::getFromMemory(BinaryData::vrfxhhbass_jpg, BinaryData::vrfxhhbass_jpgSize);
+    uprightPhoto = ImageCache::getFromMemory(BinaryData::vrfxupright_jpg, BinaryData::vrfxupright_jpgSize);
     auto& ps = proc.params;
     const char* bassTips[fdn::kNumBasses] = {"Split-coil P bass, roundwound strings: deep, punchy, long sustain",
                               "J bass, both pickups: tighter lows, growly mids",
@@ -298,7 +299,7 @@ void FoundationEditor::paint(Graphics& g) {
     vrfx::fillGlass(g, photoArea.toFloat(), 8);
     auto pic = photoArea.reduced(10).withTrimmedBottom(34);
     g.setImageResamplingQuality(Graphics::highResamplingQuality);
-    g.drawImage(photo, pic.toFloat(), RectanglePlacement::centred);
+    g.drawImage(fdn::model(shownBass).upright ? uprightPhoto : photo, pic.toFloat(), RectanglePlacement::centred); // the upright in the VR.FX finish
     g.setColour(vrfx::textOnGlass); g.setFont(vrfx::bold(17.0f));
     g.drawText("Click the bass to play its neck", photoArea.reduced(10).removeFromBottom(28), Justification::centred);
     for (int i = 0; i < 4; ++i) {
@@ -365,7 +366,7 @@ void FoundationEditor::resized() {
 }
 
 void FoundationEditor::mouseUp(const MouseEvent& e) {
-    if (photoArea.contains(e.getPosition())) { setChoice("bass", fdn::VrfxHH); showNeck(true); } // the photo is the VR.FX HH
+    if (photoArea.contains(e.getPosition())) { if (!fdn::model(shownBass).upright) setChoice("bass", fdn::VrfxHH); showNeck(true); } // the photo is the VR.FX HH, or the upright
 }
 
 // Zoom from the photo into the playable neck, and back.

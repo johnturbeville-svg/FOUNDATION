@@ -65,7 +65,7 @@ private:
     std::unique_ptr<SA> positionA;
     std::unique_ptr<CA> lowA, highA;
     juce::Rectangle<int> sections[4], photoArea;
-    juce::Image photo;
+    juce::Image photo, uprightPhoto;
     juce::TextButton preview{"PREVIEW"};
     juce::Label sampleStatus;
     PlayNeck playNeck{proc};
