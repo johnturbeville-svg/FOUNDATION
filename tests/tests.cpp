@@ -298,12 +298,6 @@ int main(int argc, char** argv) {
             std::printf("steels vs '74 P, 3-6 kHz: attack %+.1f dB, at 1.5 s %+.1f dB; fizz above 8 kHz %+.1f dB re the note\n", atk, late, fizz);
             float sl = centroid(note(P74, Artic::Slap, 33, 110, sr, 1), sr, 0.0, 0.1), fi = centroid(note(P74, Artic::Finger, 33, 110, sr, 1), sr, 0.0, 0.1);
             CHECK(sl > fi * 1.3f, "slap brighter than finger: %.0f vs %.0f", sl, fi);
-            // the slap's clank is the string hitting the frets: a hard slap is far brighter at the strike than a soft one, and it dies away
-            auto hard = note(P74, Artic::Slap, 28, 120, sr, 1), soft = note(P74, Artic::Slap, 28, 60, sr, 1);
-            auto clank = [&](const std::vector<float>& y, double t) { return db(band(y, sr, t, 3000, 8000) / band(y, sr, t, 60, 1000)); };
-            float h0 = clank(hard, 0), s0 = clank(soft, 0), h1 = clank(hard, 0.4);
-            CHECK(h0 - s0 > 6 && h0 - h1 > 10, "slap clank: hard %+.1f dB, soft %+.1f dB, hard at 0.4 s %+.1f dB", h0, s0, h1);
-            std::printf("slap clank (3-8 kHz re body): hard %+.1f dB, soft %+.1f dB, hard at 0.4 s %+.1f dB\n", h0, s0, h1);
         }
         { // the '74 P plays the real P bass with its treble intact (raw recording vs engine, same note)
             const Sample* raw = bank->find(SampleSet::PFinger, 40, 127, 0);

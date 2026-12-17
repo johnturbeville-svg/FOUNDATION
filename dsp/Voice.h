@@ -52,7 +52,7 @@ public:
     void prepare(double sampleRate) { // the delay lines live on the heap: an engine is small enough for any stack
         sr = sampleRate;
         for (auto& p : pl) p.buf.assign(kLen, 0.0f);
-        hist.assign(kLen, 0.0f); exc.assign(kExc, 0.0f); fretQ.assign(kLen, 0.0f);
+        hist.assign(kLen, 0.0f); exc.assign(kExc, 0.0f);
         reset();
     }
     void reset() {
@@ -69,8 +69,7 @@ public:
         active = true;
         float var = 1 + 0.06f * rng.next(); // round-robin: every pluck a little different
         // How much of the pluck goes towards the pickups, and how far apart the planes are tuned (measured: ~1 dB, ~1 Hz beats).
-        // Slaps and pops drive the string mostly into the frets (plane 1).
-        float th = (artic == Artic::Slap || artic == Artic::Pop ? 0.75f : artic == Artic::Pick ? 0.28f : 0.24f) * (1 + 0.4f * rng.next());
+        float th = (artic == Artic::Slap || artic == Artic::Pop ? 0.35f : artic == Artic::Pick ? 0.28f : 0.24f) * (1 + 0.4f * rng.next());
         exW[0] = std::cos(th); exW[1] = std::sin(th);
         planeHz = 0.09f + 0.05f * (1 + rng.next());
         setSustain(false);
@@ -214,7 +213,7 @@ private:
     const Sample* smp = nullptr; const Sample* relSmp = nullptr;
     double spos = 0, rpos = -1, step = 1;
     float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0, relFade = 1;
-    float atkMix = 0, atkDecay = 0;
+    float atkMix = 0, atkDecay = 0, atkPunch = 0, glide = 0, glideMul = 0;
     Biquad atkEq; // attack-only tone: brightens a slap/pop strike, tames a pick click
     float u01() { return 0.5f + 0.5f * rng.next(); }
     float lpZ = 0, lpC = 1, fretC = 1, darkT = 0, darkHz = 7000, darkTau = 1.2f; int ctl = 0;
@@ -224,13 +223,6 @@ private:
     bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
     float velC = 1; // velocity brightness for single-layer recordings
     bool modeled = false; double epos = 0, estep = 1;
-    // Slap and pop: the string against the frets (modeledTick). Heights are in units of the recording's swing (Sample::swing);
-    // the frets are hit kFretAt of the scale from the bridge (the end of the neck). Bounce: how much speed a contact gives back.
-    float fretB = 0, fretD = 0, fretHp = 0, fretX = 0, fretS = 1, fretLeak = 1, handG = 0;
-    int handN = 0, handT = 1, fretM1 = 1, fretM2 = 1; std::vector<float> fretQ;
-    static constexpr float kSlapFret = 0.7f, kPopFret = 0.6f, kFretBounce = 0.5f, kFretAt = 0.3f,
-                           kThumb = 2.0f, kPull = 3.0f,  // how far the thumb / a pop's pull moves the string, in fret heights, at full velocity
-                           kSlapPluck = 0.6f;            // the recorded pluck under the hand
 
     float t60Mul(float sec) const { return std::pow(10.0f, -3.0f / (std::max(sec, 0.003f) * float(sr))); }
     static float hermite(const Sample& s, double pos) {
@@ -254,14 +246,13 @@ private:
             case Artic::Mute: set = SampleSet::Mute; break;
             case Artic::Dead: set = SampleSet::Dead; break;
             case Artic::Slap: pickVel = 127; break;                        // thumb: the hardest finger hit, slammed into the frets
-            case Artic::Pop: pickVel = 127; break;                         // pop: the hardest finger pull; the frets do the snap
+            case Artic::Pop: set = SampleSet::Pick; pickVel = 127; break; // pop: the hardest bridge-pickup pluck, snapped into the frets
             default: break;
         }
         // The P basses play a real P bass for fingers and slaps.
-        bool slapPop = artic == Artic::Slap || artic == Artic::Pop;
-        modeled = np.modeled || slapPop; // slaps and pops are the real pluck on the string model, which has frets to hit
+        modeled = np.modeled;
         if (modeled && artic == Artic::Mute) set = SampleSet::Finger; // a true palm mute: a real pluck on a damped string
-        bool pRec = bass->pRecordings && (artic == Artic::Finger || slapPop || (modeled && artic == Artic::Mute))
+        bool pRec = bass->pRecordings && (artic == Artic::Finger || artic == Artic::Slap || (modeled && artic == Artic::Mute))
                  && !np.bank->set[int(SampleSet::PFinger)].empty();
         if (pRec) set = SampleSet::PFinger;
         smp = np.bank->find(set, note, pickVel, np.seed);
@@ -285,7 +276,7 @@ private:
         if (pRec) {
             // One take per note: velocity shapes level and brightness, and each pluck varies a little.
             smpGain = std::pow(std::max(vel, 0.05f), 1.1f) * (0.9f + 0.2f * u01());
-            if (slapPop) smpGain = 1;
+            if (artic == Artic::Slap) smpGain = 1;
             velC = 1 - std::exp(-2 * kPi * (600.0f + 15000.0f * std::pow(vel, 2.5f)) / float(sr)); // soft = round, hard = bright
             spos = 0.0006 * smp->rate * u01();
             curSemi = tgtSemi = curSemi + 0.03f * rng.next(); // +-3 cents
@@ -298,7 +289,7 @@ private:
         float hf = bass->hfRatio / 0.10f;
         darkHz = 7000.0f * std::sqrt(hf); darkTau = 1.2f * hf;
         setFretTone();
-        atkMix = 0; atkEq.reset();
+        atkMix = 0; atkPunch = 0; glide = 0; atkEq.reset();
         if (artic == Artic::Pick) {
             // The pick click is in every recording: cut it by a different amount each note, now and then let one through.
             float db = u01() < 0.2f ? -1.5f : -(4 + 7 * u01());
@@ -309,14 +300,17 @@ private:
             atkEq.set(4, sr, 3200, 0.7, bass->zingDb * (0.5f + 0.5f * vel));
             atkMix = 1; atkDecay = std::exp(-1.0f / float(0.15 * sr));
         }
-        if (slapPop) {
-            // The clank is the string hitting the frets (modeledTick), not EQ. The tension glide is in the string too.
-            // The slap "smile" EQ is the player's amp setting.
+        if (artic == Artic::Slap || artic == Artic::Pop) {
+            // Everything comes from the real string: the strike brings out its own top end for a few tens of ms
+            // (no distortion), a hard hit goes sharp for a moment, and the slap "smile" EQ scoops the mids.
             bool pop = artic == Artic::Pop;
+            atkEq.set(4, sr, pop ? 2500 : 1800, 0.7, (pop ? 12 : 10) * (0.6f + 0.4f * vel) * (0.9f + 0.2f * u01()) + bass->zingDb * 0.5f);
+            atkMix = 1; atkPunch = pop ? 0.3f : 0.5f; atkDecay = std::exp(-1.0f / float((pop ? 0.035 : 0.06) * sr));
+            glide = (pop ? 0.25f : 0.12f) * vel; glideMul = std::exp(-1.0f / float(0.03 * sr));
             sEq[0].set(3, sr, 90, 0.7, pop ? 1 : 3);
             sEq[1].set(2, sr, 500, 0.8, pop ? -5 : -6);
             sEq[2].set(4, sr, 2000, 0.7, pop ? 7 : 9); nEq = 3;
-            smpGain *= (pop || !pBus ? 1.7f : 1.0f) * (0.35f + 0.65f * vel); // level-matched to the finger notes
+            smpGain *= pop ? 0.72f + 0.3f * vel : 0.62f + 0.25f * vel;
             burstEnv = 0; // no synthesized noise
         } else if (artic == Artic::Mute) {
             if (modeled) smpGain *= 1.3f; // the damped string does the muting; the pluck's click stays
@@ -325,18 +319,7 @@ private:
             burstEnv = 0; // the recording already has the finger/pick noise
         }
         for (int k = 0; k < nEq; ++k) sEq[k].reset();
-        if (modeled) { epos = 0; estep = step; std::fill(hist.begin(), hist.end(), 0.0f); }
-        fretB = 0; fretD = fretHp = fretX = 0;
-        if (slapPop && smp->swing != 0) { // fret height: a multiple of this recording's own swing; harder hits swing further
-            bool slap = artic == Artic::Slap; // a slap drives the string into the frets; a pop pulls it out and it snaps back into them
-            fretS = smp->swing > 0 ? 1.0f : -1.0f;
-            fretB = (slap ? kSlapFret : kPopFret) * std::fabs(smp->swing) * exW[1];
-            fretLeak = std::exp(-2 * kPi * 12.0f / float(sr));
-            fretM1 = std::max(1, int(std::min(kFretAt / lenFrac(), 0.5f) * period())); fretM2 = std::max(1, int(period()) - fretM1);
-            std::fill(fretQ.begin(), fretQ.end(), 0.0f);
-            handN = 0; handG = vel; // how far the hand takes it, relative to the frets' height: a hard slap pins it on them
-            handT = std::max(1, int((slap ? 0.005 : 0.006) * sr));
-        }
+        if (modeled) { epos = 0; estep = step; glide = 0; std::fill(hist.begin(), hist.end(), 0.0f); }
     }
 
     // Commuted synthesis: the recording's own pluck (pickup and amp included) into the fitted two-plane string.
@@ -344,7 +327,6 @@ private:
         float in = 0;
         const auto& e = smp->exc;
         if (epos + 1 < double(e.size())) { size_t i = size_t(epos); float f = float(epos - double(i)); in = e[i] + (e[i + 1] - e[i]) * f; epos += estep; }
-        if (fretB > 0) in *= kSlapPluck; // slap/pop: the hand does much of the plucking (modeledTick's plane 1)
         // new steels: a fresh string's brighter pluck; the low-loss steel string keeps that treble ringing
         float lift = 0; // the recorded pluck's own top, lifted, kept under 8 kHz; it feeds the string only, so it comes out as ringing overtones
         if (steelG > 0) lift = steelG * (modeled ? kSteelModeled : kSteelRecLift) * steelLp.process(steelHp[1].process(steelHp[0].process(in)));
@@ -353,23 +335,7 @@ private:
         float out = 0;
         for (int p = 0; p < 2; ++p) { // each plane gets its share of the pluck; the pickup hears both
             float yp = pl[p].read(w, gl);
-            if (p == 1 && fretB > 0) { // the frets: the string's swing towards them (its signal integrated) bounces off them
-                // A kick at the fret runs both ways, half each, and comes back from each end inverted: 1 - z^-M1/2 - z^-M2/2
-                // (M1 + M2 = the period; the loop brings it round again).
-                auto q = [&](int m) { return fretQ[size_t((w - m) & (kLen - 1))]; };
-                yp -= 0.5f * (q(fretM1) + q(fretM2));
-                // The hand moves the string at the fret: the thumb strikes it into them (pinning it there), a pop pulls it away
-                // and lets go; the string's own waves (the reflections above) bring it back through, into the frets.
-                float hand = 0;
-                if (handN < handT) hand = fretS * fretB * (artic == Artic::Slap ? kThumb * kPi * 0.5f * std::sin(kPi * (handN + 0.5f) / handT) / handT
-                                                                               : -kPull / handT) * float(sr);
-                ++handN; hand *= handG; yp += hand;
-                fretHp = fretLeak * (fretHp + yp - fretX); fretX = yp; // no DC: a string's velocity averages to zero
-                float d = fretD * fretLeak + fretHp * fretS / float(sr), kick = 0;
-                if (d > fretB) { float over = (d - fretB) * (handN <= handT ? 1 : 1 + kFretBounce); kick = -over * float(sr) * fretS; yp += kick; d -= over; }
-                fretQ[size_t(w)] = kick + hand;
-                fretD = d;
-            }
+            if (yp > buzz) yp = buzz + (yp - buzz) * 0.3f;
             pl[p].buf[size_t(w)] = yp + (in + lift) * exW[p];
             out += (yp + in * exW[p]) * exW[p];
         }
@@ -384,11 +350,14 @@ private:
             float x;
             if (modeled) x = modeledTick() * smpGain;
             else {
+                bool moved = glide > 1e-4f; // hard hits start sharp and settle (string tension)
+                if (moved) glide *= glideMul;
                 if (curSemi != tgtSemi) { // legato / bend: glide over ~4 ms
                     curSemi += (tgtSemi - curSemi) * (1 - std::exp(-1.0f / float(0.004 * sr)));
                     if (std::fabs(tgtSemi - curSemi) < 1e-4f) curSemi = tgtSemi;
-                    step = std::exp2(curSemi / 12.0) * smp->rate / sr;
+                    moved = true;
                 }
+                if (moved) step = std::exp2((curSemi + glide) / 12.0) * smp->rate / sr;
                 double len = double(smp->pcm.size());
                 if (smp->loopEnd > smp->loopStart) {
                     if (spos >= smp->loopEnd) spos -= smp->loopEnd - smp->loopStart;
@@ -401,7 +370,7 @@ private:
                 spos += step;
             }
             if (atkMix > 1e-3f) {
-                x = x + atkMix * (atkEq.process(x) - x);
+                x = (x + atkMix * (atkEq.process(x) - x)) * (1 + atkPunch * atkMix);
                 atkMix *= atkDecay;
             }
             for (int k = 0; k < nEq; ++k) x = sEq[k].process(x);
@@ -469,9 +438,8 @@ private:
         f0 = midiToHz(note + bendSemis);
         double P = sr / f0;
         float c = dispersionCoef(f0, sr, m.disp / 0.34f); // disp: stiffness relative to the measured roundwounds (0.34 = 1x)
-        // the planes sit either side of the note, weighted by their share of the pluck, so the pitch heard is the note's
-        pl[0].tune(f0 - planeHz * exW[1] * exW[1], sr, sigBase, sigA, c);
-        pl[1].tune(f0 + planeHz * exW[0] * exW[0], sr, sigBase * 1.8, sigA * 1.3, c);
+        pl[0].tune(f0, sr, sigBase, sigA, c);
+        pl[1].tune(f0 + planeHz, sr, sigBase * 1.8, sigA * 1.3, c);
         double w0 = 2 * 3.14159265358979 * f0 / sr;
 
         integPole = float(std::exp(-2 * 3.14159265358979 * 12.0 / sr));

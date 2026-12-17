@@ -22,7 +22,6 @@ struct Sample {
     float decayDbPerSec = -6;
     float tuneCents = 0;            // how far the recording is from its root (real intonation); playback corrects it
     std::vector<float> exc;         // its pluck with the string taken out (StringMath.h), for the modeled strings
-    float swing = 0;                // how far the string swings, signed by the pluck's push (StringMath.h), for the fret collisions
     float at(int i) const {
         if (loopEnd > loopStart && i >= loopEnd) i -= loopEnd - loopStart; // read across the loop seam
         return i >= 0 && i < int(pcm.size()) ? pcm[size_t(i)] * (1.0f / 32768) : 0.0f;
