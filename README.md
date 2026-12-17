@@ -14,6 +14,7 @@ physically modelled string plays instead.
 
 | Control | What it does |
 |---|---|
+| Modeled strings | Each recorded pluck drives a string model fitted to the recordings: the real attack, then measured physics for the sustain (natural decay, two-plane beating, bends, hammer-ons, true palm mutes, open strings ringing along). Off = the recordings with looped sustain |
 | Preview | Plays a riff with the current bass and style (a slap riff for Slap / Pop). Click again to stop |
 | Click the bass photo | Zooms into a playable neck: click a string at a fret to play it, closer to the string = harder, drag to slide |
 | Key switches | C-1 Finger, C#-1 Pick, D-1 Slap/Pop, D#-1 Mute, E-1 Dead (MIDI notes 12–16; DAWs with middle C = C3) |
@@ -27,6 +28,17 @@ physically modelled string plays instead.
 | Amp | Drive, Bass 80 Hz, Low mid 400 Hz, High mid 1.6 kHz, Treble 5 kHz, Comp, Output |
 
 Sustain pedal, pitch bend (±2 semitones) and all-notes-off work. One note per string, as on a real bass.
+
+### The string model
+
+`tools/partials.py` measures recordings partial by partial. Across the recorded basses: stiffness follows
+B = 3.9e-9·f0² (partial k at k·f0·√(1+Bk²)), decay follows σ = base + 0.0035·f^0.9 (real P bass; 0.0045 on the
+Black And Blue basses), and each partial beats about 1 dB at about 1 Hz (two planes of vibration).
+`dsp/StringMath.h` turns that into filters: a closed-form stiffness allpass design (within 1.7 cents, 44.1–192 kHz)
+and a least-squares loss filter (within ~10% of the measured decay; a one-pole filter misses by up to 86%).
+Modeled strings inverse-filter each recording through its own fitted string to get the real pluck (commuted synthesis).
+Against the recordings (1/3-octave levels over 2 s, energy weighted) the '74 P is 2.2 dB off on average
+(old synth 8.7 dB), the '69 J 3.3 dB (old 9.5 dB).
 
 ## Install (Windows)
 
