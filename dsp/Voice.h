@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <complex>
 #include <cstring>
+#include <vector>
 
 namespace fdn {
 
@@ -47,10 +48,15 @@ class Voice {
 public:
     static constexpr int kLen = 8192; // > one period of B0 at 192 kHz with 2 semitones of bend
 
-    void prepare(double sampleRate) { sr = sampleRate; reset(); }
+    void prepare(double sampleRate) { // the delay lines live on the heap: an engine is small enough for any stack
+        sr = sampleRate;
+        for (auto& p : pl) p.buf.assign(kLen, 0.0f);
+        hist.assign(kLen, 0.0f); exc.assign(kExc, 0.0f);
+        reset();
+    }
     void reset() {
-        std::memset(loop, 0, sizeof loop); std::memset(hist, 0, sizeof hist); std::memset(ap, 0, sizeof ap);
-        w = hw = excPos = excLen = 0; loss.reset(); integ = env = 0; active = released = false; age = 0;
+        for (auto& p : pl) p.reset(); std::fill(hist.begin(), hist.end(), 0.0f);
+        w = hw = excPos = excLen = 0; integ = env = 0; active = released = false; age = 0;
         burst.reset(); burstEnv = 0;
     }
 
@@ -61,6 +67,10 @@ public:
         rng.s = np.seed * 2654435761u + 1;
         active = true;
         float var = 1 + 0.06f * rng.next(); // round-robin: every pluck a little different
+        // How much of the pluck goes towards the pickups, and how far apart the planes are tuned (measured: ~1 dB, ~1 Hz beats).
+        float th = (artic == Artic::Slap || artic == Artic::Pop ? 0.35f : artic == Artic::Pick ? 0.28f : 0.24f) * (1 + 0.4f * rng.next());
+        exW[0] = std::cos(th); exW[1] = std::sin(th);
+        planeHz = 0.09f + 0.05f * (1 + rng.next());
         setSustain(false);
         bend = bendSemis;
         retune(bendSemis);
@@ -162,20 +172,17 @@ public:
 
 private:
     float waveguide() {
-        // Read the loop with 3rd-order Lagrange interpolation; the attack pitch glide is tension modulation.
-        float D = delay * std::exp2(-glideCents * (1.0f / 1200.0f));
+        // Two planes of vibration, each a loop read with 3rd-order Lagrange interpolation. They sit a fraction of a hertz
+        // apart, so every partial beats and decays in two stages, as on a real string. The glide is tension modulation.
+        float gl = std::exp2(-glideCents * (1.0f / 1200.0f));
         glideCents *= glideDecay;
-        float fl = std::floor(D);
-        float f = D - fl + 1; int i = int(fl) - 1;
-        float h0 = -(f - 1) * (f - 2) * (f - 3) / 6, h1 = f * (f - 2) * (f - 3) / 2, h2 = -f * (f - 1) * (f - 3) / 2, h3 = f * (f - 1) * (f - 2) / 6;
-        auto at = [&](int d) { return loop[(w - d) & (kLen - 1)]; };
-        float y = h0 * at(i) + h1 * at(i + 1) + h2 * at(i + 2) + h3 * at(i + 3);
-        // Loss fitted to the recordings' per-partial decay, then the stiffness allpasses.
-        y = loss.process(y);
-        for (int k = 0; k < kAp; ++k) { float o = apC * y + ap[k][0] - apC * ap[k][1]; ap[k][0] = y; ap[k][1] = o; y = o; }
-        if (y > buzz) y = buzz + (y - buzz) * 0.3f; // string touching the frets
-        float in = excPos < excLen ? exc[excPos++] : 0.0f;
-        loop[w] = y + in;
+        float in = excPos < excLen ? exc[excPos++] : 0.0f, y = 0;
+        for (int p = 0; p < 2; ++p) {
+            float yp = pl[p].read(w, gl);
+            if (yp > buzz) yp = buzz + (yp - buzz) * 0.3f; // string touching the frets
+            pl[p].buf[w] = yp + in * exW[p];
+            y += yp;
+        }
         w = (w + 1) & (kLen - 1);
 
         // Plucked-string spectrum falls ~1/k: integrate (leaky), level-normalised per pitch.
@@ -346,11 +353,34 @@ private:
     int str = 0, fret = 0, note = 0;
     Artic artic = Artic::Finger;
     float vel = 0.8f, noiseAmt = 0.5f;
-    float loop[kLen], hist[kLen], exc[kExc];
-    float ap[kAp][2];
+    // One plane of vibration: delay line, the measured loss, the measured stiffness.
+    struct Plane {
+        std::vector<float> buf; float ap[kAp][2];
+        LossFilter loss;
+        float delay = 100, apC = 0;
+        void reset() { std::fill(buf.begin(), buf.end(), 0.0f); std::memset(ap, 0, sizeof ap); loss.reset(); }
+        float read(int w, float glide) {
+            float D = delay * glide, fl = std::floor(D), f = D - fl + 1; int i = int(fl) - 1;
+            float h0 = -(f - 1) * (f - 2) * (f - 3) / 6, h1 = f * (f - 2) * (f - 3) / 2, h2 = -f * (f - 1) * (f - 3) / 2, h3 = f * (f - 1) * (f - 2) / 6;
+            auto at = [&](int d) { return buf[(w - d) & (kLen - 1)]; };
+            float y = loss.process(h0 * at(i) + h1 * at(i + 1) + h2 * at(i + 2) + h3 * at(i + 3));
+            for (auto& a : ap) { float o = apC * y + a[0] - apC * a[1]; a[0] = y; a[1] = o; y = o; }
+            return y;
+        }
+        void tune(double f, double sr, double base, double sigA, float c) { // loop length = period minus the filters' phase delay
+            loss.design(f, sr, base, sigA); apC = c;
+            double w0 = 2 * 3.14159265358979 * f / sr;
+            std::complex<double> z1 = std::polar(1.0, -w0);
+            std::complex<double> H = loss.response(w0) * std::pow((double(c) + z1) / (1.0 + double(c) * z1), kAp);
+            delay = float(std::clamp(sr / f + std::arg(H) / w0, 2.0, kLen - 8.0));
+        }
+    };
+    // [0] parallel to the body; [1] towards the pickups: it works the bridge harder, so it dies sooner.
+    Plane pl[2];
+    float exW[2] = {1, 0}, planeHz = 0.15f;
+    std::vector<float> hist, exc;
     int w = 0, hw = 0, excPos = 0, excLen = 0;
-    float delay = 100, f0 = 100, apC = 0, buzz = 1e9f;
-    LossFilter loss;
+    float f0 = 100, buzz = 1e9f;
     float integ = 0, integPole = 0.999f, integGain = 0.01f, env = 0;
     float puN = 10, puB = 4, hbG = 0, blendN = 1, blendB = 0;
     float glideCents = 0, glideDecay = 0.999f, relT60 = 0.12f;
@@ -386,13 +416,10 @@ private:
         const BassModel& m = *bass;
         f0 = midiToHz(note + bendSemis);
         double P = sr / f0;
-        loss.design(f0, sr, sigBase, sigA);
-        apC = dispersionCoef(f0, sr, m.disp / 0.34f); // disp: stiffness relative to the measured roundwounds (0.34 = 1x)
+        float c = dispersionCoef(f0, sr, m.disp / 0.34f); // disp: stiffness relative to the measured roundwounds (0.34 = 1x)
+        pl[0].tune(f0, sr, sigBase, sigA, c);
+        pl[1].tune(f0 + planeHz, sr, sigBase * 1.8, sigA * 1.3, c);
         double w0 = 2 * 3.14159265358979 * f0 / sr;
-        std::complex<double> z1 = std::polar(1.0, -w0);
-        std::complex<double> H = loss.response(w0) * std::pow((double(apC) + z1) / (1.0 + double(apC) * z1), kAp);
-        double tau = -std::arg(H) / w0;
-        delay = float(std::clamp(P - tau, 2.0, kLen - 8.0));
 
         integPole = float(std::exp(-2 * 3.14159265358979 * 12.0 / sr));
         integGain = float(w0);
