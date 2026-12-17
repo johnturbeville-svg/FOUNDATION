@@ -127,4 +127,20 @@ inline std::vector<float> extractExcitation(const int16_t* pcm, size_t n, double
     return x;
 }
 
+// How far the string swings once the pluck has let go, as a displacement (seconds): the level of the 0.15 s after the
+// excitation (extractExcitation's length) over 2 pi f0, i.e. what a pure fundamental that loud would swing. Signed by the
+// side the string goes furthest to (its signal DC-blocked and integrated, as the voice does): slaps and pops send it
+// furthest into the frets (Voice).
+inline float stringSwing(const int16_t* pcm, size_t n, double rate, double f0) {
+    size_t a = size_t(std::max(0.045, 3.0 / f0) * rate), b = std::min(n, a + size_t(0.15 * rate));
+    double v = 0, leak = std::exp(-2 * 3.14159265358979 * 12.0 / rate), hi = 0, lo = 0, e = 0, hp = 0, x0 = 0;
+    for (size_t i = 0; i < b; ++i) {
+        double x = pcm[i] * (1.0 / 32768); hp = leak * (hp + x - x0); x0 = x;
+        v = v * leak + hp / rate;
+        if (i >= a) { e += x * x; hi = std::max(hi, v); lo = std::min(lo, v); }
+    }
+    double swing = std::sqrt(e / double(std::max<size_t>(1, b - a))) / (2 * 3.14159265358979 * f0);
+    return float(-lo > hi ? -swing : swing);
+}
+
 } // namespace fdn
