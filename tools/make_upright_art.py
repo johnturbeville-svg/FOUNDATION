@@ -1,7 +1,7 @@
-"""Draws assets/vrfx-upright.jpg: a double bass in the VR.FX finish (blue quilt top, cream binding, worn
+"""Draws assets/vrfx-upright.jpg: a double bass in the VR.FX finish (the HH's own quilt, cream binding, worn
 edges), on the same dark studio backdrop and at the same size as the VR.FX HH photo.
 
-  python tools/make_upright_art.py assets/vrfx-upright.jpg
+  python tools/make_upright_art.py assets/vrfx-upright.jpg   (reads assets/vrfx-hh-bass.jpg for the grain)
 
 Needs numpy, scipy and Pillow. Fixed random seed: the same picture every run.
 """
@@ -10,7 +10,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter, distance_transform_edt
-from scipy.spatial import cKDTree
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hh_quilt import quilt_sheet
 
 S = 2                      # drawn at 2x, then scaled down
 W, H = 330 * S, 960 * S
@@ -37,34 +39,28 @@ t = (yy - top) / L
 hw = spline(np.clip(t, 0, 1)) * np.sqrt(np.clip(1 - ((t - 0.86) / 0.14) ** 2, 0, 1) * (t > 0.86) + (t <= 0.86))  # round bottom
 body = (t >= 0) & (t <= 1) & (np.abs(xx - cx) <= hw)
 
-# ---- quilted maple: a bumpy height field, lit from the upper left ----
-gpy, gpx = np.mgrid[0:H:16 * S, 0:W:22 * S].astype(float)
-seeds = np.c_[(gpy + rng.uniform(-7, 7, gpy.shape) * S).ravel(), (gpx + (gpy // (16 * S) % 2) * 11 * S + rng.uniform(-10, 10, gpx.shape) * S).ravel()]
-dist, _ = cKDTree(seeds).query(np.c_[yy.ravel(), xx.ravel()], k=2)
-gap = (dist[:, 1] - dist[:, 0]).reshape(H, W)            # 0 on the crease between two pillows
-n = 1 - np.exp(-gap / (6 * S)) + 0.15 * gaussian_filter(rng.standard_normal((H, W)), 3 * S) / 0.03
-n = gaussian_filter(n, 1.2 * S)
-gy, gx = np.gradient(n * 26.0)
-shade = (-gx * 0.6 - gy * 0.8) / np.sqrt(1 + gx * gx + gy * gy)
-q = np.clip(0.45 + 1.3 * shade + 0.25 * (n - n.mean()), 0, 1)
+# ---- the HH's own quilt, stitched to cover the whole picture, at the photo's scale ----
+here = os.path.dirname(os.path.abspath(__file__))
+sheet = quilt_sheet(os.path.join(here, '..', 'assets', 'vrfx-hh-bass.jpg'), W // S, H // S)
+tex = np.asarray(Image.fromarray(sheet.astype(np.uint8)).resize((W, H), Image.LANCZOS), float)
+tex = tex.mean((0, 1)) + (tex - tex.mean((0, 1))) * 1.25          # the HH's crests are a touch livelier than its edges
 d = distance_transform_edt(body)
-burst = np.clip(d / (48 * S), 0, 1) ** 0.8               # darker towards the edges
+burst = np.clip(d / (40 * S), 0, 1) ** 0.8                          # darker towards the edges, as on the HH
 arch = np.exp(-(((xx - cx + 25 * S) / (90 * S)) ** 2) - (((t - 0.35) / 0.35) ** 2))  # broad gloss on the arched top
-v = np.clip(q * (0.3 + 0.7 * burst) + 0.18 * arch, 0, 1.2)
-top_col = lerp((5, 30, 120), (60, 165, 255), np.clip(v, 0, 1) ** 0.95)  # bright VR.FX blue
-top_col += (np.clip(v - 0.85, 0, None) * 2.0)[..., None] * np.array([120, 160, 200])  # bright flame tips
+top_col = tex * (0.5 + 0.5 * burst)[..., None] * (1 + 0.35 * arch)[..., None]
 
-# worn spots: bare pale wood where hands and stands rub, as on the HH
-rough = gaussian_filter(rng.standard_normal((H, W)), 3 * S)
-rough /= rough.std()
-wear = np.zeros((H, W), bool)
-wa = np.zeros((H, W))
-for (ty, sx, rx, ry) in [(0.70, 1, 9, 26), (0.90, -1, 14, 12), (0.24, -1, 7, 16)]:
-    ex = cx + sx * spline(ty) * 0.92
-    wa = np.maximum(wa, 1 - (np.hypot((xx - ex) / (rx * S), (yy - (top + ty * L)) / (ry * S)) + 0.3 * rough))
-wa = np.clip(wa * 4, 0, 1) * body                       # soft-edged: the finish wears through gradually
-wood = lerp((150, 110, 70), (228, 196, 150), np.clip(0.5 + gaussian_filter(rng.standard_normal((H, W)), (1 * S, 6 * S)) * 4, 0, 1))
-top_col = top_col + (wood - top_col) * wa[..., None]
+# worn spots: the HH's own bare-wood patches, cut from the photo and set on the upright's edges
+hh = np.asarray(Image.open(os.path.join(here, '..', 'assets', 'vrfx-hh-bass.jpg')).convert('RGB'), float)
+for (x0, y0, x1, y1), (px, py) in [((92, 632, 128, 694), (-122, 462)), ((196, 636, 242, 700), (118, 735)),
+                                   ((22, 770, 50, 850), (-150, 790))]:
+    patch = hh[y0:y1, x0:x1]
+    warm = np.clip((patch[..., 0] - 0.55 * patch[..., 2] - 10) / 40, 0, 1)   # bare wood is warm; the blue finish is not
+    pim = Image.fromarray(np.clip(patch, 0, 255).astype(np.uint8)).resize(((x1 - x0) * S, (y1 - y0) * S), Image.LANCZOS)
+    aim = Image.fromarray((warm * 255).astype(np.uint8)).resize(pim.size, Image.LANCZOS)
+    X, Y = int(cx + px * S), int(py * S)
+    h_, w_ = pim.size[1], pim.size[0]
+    al = np.asarray(aim, float)[..., None] / 255 * body[Y:Y + h_, X:X + w_, None]
+    top_col[Y:Y + h_, X:X + w_] = top_col[Y:Y + h_, X:X + w_] * (1 - al) + np.asarray(pim, float) * al
 
 img = np.where(body[..., None], top_col, img)
 binding = body & (d < 2.2 * S)
@@ -103,8 +99,7 @@ hd.rounded_rectangle([*P(-19, 44), *P(19, 140)], radius=7 * S, fill=255)
 hd.ellipse([*P(-25, 2), *P(25, 56)], fill=255)
 hmask = np.asarray(hm) > 0
 hdst = distance_transform_edt(hmask)
-hv = np.clip(q * (0.45 + 0.55 * np.clip(hdst / (10 * S), 0, 1) ** 0.6) + 0.15, 0, 1)
-hcol = lerp((8, 45, 150), (60, 165, 255), hv ** 0.75)
+hcol = tex * (0.55 + 0.6 * np.clip(hdst / (10 * S), 0, 1) ** 0.6)[..., None]
 arr = np.asarray(im, float).copy()
 arr[hmask] = hcol[hmask]
 arr[hmask & (hdst < 2 * S)] = cream
