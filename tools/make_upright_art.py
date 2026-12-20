@@ -1,4 +1,4 @@
-"""Draws assets/vrfx-upright.jpg: a double bass in the VR.FX finish (the HH's own quilt, cream binding, worn
+"""Draws assets/vrfx-upright.jpg: a double bass in the VR.FX finish (the HH's own quilt and white-and-silver binding, worn
 edges), on the same dark studio backdrop and at the same size as the VR.FX HH photo.
 
   python tools/make_upright_art.py assets/vrfx-upright.jpg   (reads assets/vrfx-hh-bass.jpg for the grain)
@@ -63,9 +63,19 @@ for (x0, y0, x1, y1), (px, py) in [((92, 632, 128, 694), (-122, 462)), ((196, 63
     top_col[Y:Y + h_, X:X + w_] = top_col[Y:Y + h_, X:X + w_] * (1 - al) + np.asarray(pim, float) * al
 
 img = np.where(body[..., None], top_col, img)
-binding = body & (d < 2.2 * S)
-img[binding] = (226, 214, 190)
-img[body & (d >= 2.2 * S) & (d < 3.2 * S)] = (20, 20, 26)  # purfling line
+# the HH's binding, measured from its photo, outside in (widths in photo pixels)
+BINDING = [(1.0, (88, 90, 86)), (0.8, (38, 40, 35)), (1.0, (224, 228, 225)), (1.0, (124, 128, 131)),
+           (1.0, (208, 210, 225)), (0.9, (2, 6, 34))]
+
+
+def bind(arr, dist, mask):
+    edge = 0.0
+    for w, col in BINDING:
+        arr[mask & (dist >= edge * S) & (dist < (edge + w) * S)] = col
+        edge += w
+
+
+bind(img, d, body)
 
 # soft floor shadow under the bass
 sh = np.exp(-(((xx - cx) / (165 * S)) ** 2) - (((yy - 902 * S) / (14 * S)) ** 2))
@@ -102,7 +112,7 @@ hdst = distance_transform_edt(hmask)
 hcol = tex * (0.55 + 0.6 * np.clip(hdst / (10 * S), 0, 1) ** 0.6)[..., None]
 arr = np.asarray(im, float).copy()
 arr[hmask] = hcol[hmask]
-arr[hmask & (hdst < 2 * S)] = cream
+bind(arr, hdst, hmask)
 im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
 dr = ImageDraw.Draw(im)
 # the scroll's spiral: a groove winding in to a cream eye
