@@ -36,7 +36,7 @@ inline std::unique_ptr<SampleBank> loadSampleBank(const juce::File& dir, const s
         x.pcm.resize(size_t(buf.getNumSamples()));
         auto* p = buf.getReadPointer(0);
         for (size_t i = 0; i < x.pcm.size(); ++i) x.pcm[i] = int16_t(juce::jlimit(-32767, 32767, juce::roundToInt(p[i] * 32768.0f)));
-        if (s != SampleSet::Rel)
+        if (s != SampleSet::Rel && s != SampleSet::UClack) // noises, no string in them
             x.exc = extractExcitation(x.pcm.data(), x.pcm.size(), x.rate, 440.0 * std::pow(2.0, (x.root + x.tuneCents * 0.01 - 69) / 12),
                                        s == SampleSet::PFinger ? 0.0035 : 0.0045); // each set's measured string
         bank->set[int(s)].push_back(std::move(x));

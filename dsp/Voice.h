@@ -138,7 +138,7 @@ public:
         if (smp) {
             smpRel = modeled ? 1.0f : t60Mul(releaseSec); // modeled: the damped string releases itself
             // The real string-release noise: not every note, and never the same level twice (Noise knob sets the amount).
-            if (relSmp && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()) * (pBus ? 1.0f : 0.35f); relFade = 1; } // as quiet on every bass as on the (lower-mixed) P bus
+            if (relSmp && !clack && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()) * (pBus ? 1.0f : 0.35f); relFade = 1; } // as quiet on every bass as on the (lower-mixed) P bus
             return;
         }
         if (fret > 0 && artic != Artic::Dead) startBurst(2600, 2.0, 0.025f * noiseAmt, 0.04f); // finger leaving the string
@@ -210,7 +210,7 @@ public:
 
 private:
     // ---- recording playback (hybrid mode) ----
-    const Sample* smp = nullptr; const Sample* relSmp = nullptr;
+    const Sample* smp = nullptr; const Sample* relSmp = nullptr; bool clack = false; // clack: relSmp is the upright's slap, played with the note
     double spos = 0, rpos = -1, step = 1;
     float curSemi = 0, tgtSemi = 0, smpGain = 1, smpEnv = 1, smpRel = 1, loopLev = 1, loopMul = 1, relGain = 0, relFade = 1;
     float atkMix = 0, atkDecay = 0, atkPunch = 0, glide = 0, glideMul = 0;
@@ -220,6 +220,7 @@ private:
     Biquad sEq[3]; int nEq = 0;
     Biquad steelHp[2], steelBand[3], steelLp; float steelG = 0;
     static constexpr float kSteelHz = 2000, kSteelGain = 0.5f, kSteelModeled = 1.5f, kSteelRecLift = 12.0f, kSteelRec = 0.02f; // calibrated in tests ("steels")
+    static constexpr float kUprightClack[3] = {0.9f, 0.6f, 0.5f}; // slap, pop, dead: clack peak a little under the note's, as recorded
     bool pBus = false; // plays a real P bass: goes to the engine's P bus, which needs no P-making EQ
     float velC = 1; // velocity brightness for single-layer recordings
     bool modeled = false; double epos = 0, estep = 1;
@@ -237,7 +238,7 @@ private:
     }
 
     void startSample(const NoteParams& np) {
-        smp = relSmp = nullptr; rpos = -1; nEq = 0; pBus = false;
+        smp = relSmp = nullptr; rpos = -1; nEq = 0; pBus = false; clack = false;
         if (!np.bank || np.bank->empty()) return;
         int v127 = std::clamp(int(np.vel * 127 + 0.5f), 1, 127);
         SampleSet set = SampleSet::Finger; int pickVel = v127;
@@ -302,7 +303,16 @@ private:
             atkEq.set(4, sr, 3200, 0.7, bass->zingDb * (0.5f + 0.5f * vel));
             atkMix = 1; atkDecay = std::exp(-1.0f / float(0.15 * sr));
         }
-        if (artic == Artic::Slap || artic == Artic::Pop) {
+        if (up && (artic == Artic::Slap || artic == Artic::Pop || artic == Artic::Dead)) {
+            // Rockabilly: the string pulled hard and slapped back onto the fingerboard - the real clack, with the note.
+            int kind = artic == Artic::Slap ? 0 : artic == Artic::Pop ? 1 : 2;
+            if ((relSmp = np.bank->find(SampleSet::UClack, kind, 64, np.seed))) {
+                clack = true; rpos = 0; relFade = 1;
+                relGain = kUprightClack[kind] * (0.4f + 0.6f * vel) * (0.85f + 0.3f * u01());
+            }
+            if (artic != Artic::Dead) { glide = (artic == Artic::Pop ? 0.2f : 0.1f) * vel; glideMul = std::exp(-1.0f / float(0.03 * sr)); }
+        }
+        if ((artic == Artic::Slap || artic == Artic::Pop) && !up) {
             // Everything comes from the real string: the strike brings out its own top end for a few tens of ms
             // (no distortion), a hard hit goes sharp for a moment, and the slap "smile" EQ scoops the mids.
             bool pop = artic == Artic::Pop;
@@ -383,7 +393,7 @@ private:
             else if (artic == Artic::Mute || artic == Artic::Dead) smpEnv *= smpRel; // smpRel stays 1 on the electric dead notes
         }
         if (rpos >= 0 && relSmp) {
-            float fadeIn = std::min(1.0f, float(rpos / (0.003 * relSmp->rate))); // the recordings start mid-waveform
+            float fadeIn = clack ? 1.0f : std::min(1.0f, float(rpos / (0.003 * relSmp->rate))); // the release recordings start mid-waveform
             out += hermite(*relSmp, rpos) * relGain * fadeIn;
             relGain *= relFade;
             rpos += relSmp->rate / sr;

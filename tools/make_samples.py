@@ -152,6 +152,17 @@ def upright(src, out, lines):
             if abs(tc) > 30 or q < 0.7:
                 print(f'  note: {name} tune {tc:.1f} cents, loop match {q:.2f}')
     print('upright', len(keys), 'notes')
+    # the string slapped onto the fingerboard: perc8 = slap (thump and crack), perc7 = pop (bright snap),
+    # perc5 = a light click for dead and ghost notes. The 'root' is the kind, not a pitch.
+    for kind, perc in enumerate((8, 7, 5)):
+        for rr in range(1, 5):
+            x = read(os.path.join(d, f'perc{perc}_rr{rr}.wav'))
+            on = int(np.argmax(np.abs(x) > 0.1 * np.abs(x).max()))
+            x = x[max(0, on - int(0.0005 * SR)):][:int(0.4 * SR)]
+            x[-int(0.1 * SR):] *= np.linspace(1, 0, int(0.1 * SR))
+            name = f'uclack_{kind}_{rr}.flac'
+            write_flac(os.path.join(out, name), x)
+            lines.append(f'uclack {kind} {kind} {kind} 1 127 {rr} 0 0 0 0 {name}')
 
 
 def main(src, out, pbf_src=None, meat_src=None):
