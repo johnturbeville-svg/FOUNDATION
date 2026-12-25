@@ -61,7 +61,18 @@ def tune_cents(x, f0):
     off = 0.5 * (r[k - 1] - r[k + 1]) / d if d != 0 else 0
     L = lo - 1 + k + off
     c = float(1200 * np.log2((SR / L) / f0))
-    return c if abs(c) < 70 else 0.0  # outside the search window: a bad fit
+    return c if abs(c) < 70 else fft_cents(x, f0)  # a bad fit (the tail is mostly body rumble): read the fundamental early on
+
+
+def fft_cents(x, f0):
+    """The fundamental's frequency, 0.08-0.4 s, from the spectrum peak near f0, in cents."""
+    seg = x[int(0.08 * SR):int(0.4 * SR)]
+    X = np.abs(np.fft.rfft(seg * np.hanning(len(seg)), 1 << 18))
+    fr = np.fft.rfftfreq(1 << 18, 1 / SR)
+    i = int(np.argmax(X * ((fr > f0 * 0.92) & (fr < f0 * 1.08))))
+    y = np.log(X[i - 1:i + 2] + 1e-12)
+    o = 0.5 * (y[0] - y[2]) / (y[0] - 2 * y[1] + y[2])
+    return float(1200 * np.log2((fr[i] + o * (fr[1] - fr[0])) / f0))
 
 
 def make_loop(x, f0):
@@ -138,11 +149,26 @@ def upright(src, out, lines):
         if m and int(m.group(4)) <= 2:
             roots.setdefault(12 * (int(m.group(2)) + 1) + NOTE[m.group(1)], []).append((int(m.group(3)), int(m.group(4)), fn))
     keys = sorted(roots)
+    takes = {}
+    for midi in keys:
+        for vl, rr, fn in roots[midi]:
+            takes[(midi, vl, rr)] = process(read(os.path.join(d, fn)), midi, keep=2.6)  # loop deep in the tail: the upright dies fast
+    # The recordings were not level-matched (neighbouring notes differ by up to 8 dB in a layer): pull each note onto
+    # a straight-line loudness curve across the range, per layer, as far as its headroom allows.
+    gain = {}
+    for vl in vel:
+        lev = {m_: np.mean([rms_db(takes[(m_, vl, rr)][0][:int(0.3 * SR)]) for rr in (1, 2)]) for m_ in keys}
+        fit = np.polyval(np.polyfit(keys, [lev[m_] for m_ in keys], 1), keys)
+        for m_, f in zip(keys, fit):
+            for rr in (1, 2):
+                room = -20 * np.log10(np.abs(takes[(m_, vl, rr)][0]).max()) - 0.3
+                gain[(m_, vl, rr)] = 10 ** (min(f - lev[m_], room) / 20)
     for i, midi in enumerate(keys):
         lo = 0 if i == 0 else midi
         hi = 127 if i == len(keys) - 1 else midi
         for vl, rr, fn in roots[midi]:
-            x, ls, le, rate, tc, q = process(read(os.path.join(d, fn)), midi, keep=2.6)  # loop deep in the tail: the upright dies fast
+            x, ls, le, rate, tc, q = takes[(midi, vl, rr)]
+            x = x * gain[(midi, vl, rr)]
             if q < 0.7:  # the tail is room noise, which would loop as a hiss: play it once and fade out
                 ls = le = 0
                 x[-int(0.3 * SR):] *= np.linspace(1, 0, int(0.3 * SR))

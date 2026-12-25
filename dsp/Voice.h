@@ -133,7 +133,7 @@ public:
         if (released) return;
         released = true;
         relT60 = releaseSec;
-        setSustain(true);
+        if (!smp || modeled) setSustain(true); // recorded notes: the string model is only the steel layer, faded by smpEnv: no loss switch, no click
         retune(bend);
         if (smp) {
             smpRel = modeled ? 1.0f : t60Mul(releaseSec); // modeled: the damped string releases itself
@@ -163,7 +163,7 @@ public:
             if (steelG > 0 && !modeled) { // new steels: the recorded pluck rung on a low-loss steel string; only its 2-8 kHz overtones are added
                 float t = modeledTick();
                 for (auto& f : steelBand) t = f.process(t);
-                x += steelG * kSteelRec * t;
+                x += steelG * kSteelRec * t * smpEnv; // fades out with the recording's release
             }
             (pBus ? pOut : smpOut) += x;
             if (burstEnv > 1e-5f) { synth += burst.process(rng.next()) * burstEnv; burstEnv *= burstDecay; } // mute/dead thump, hammer-on tap
@@ -330,6 +330,7 @@ private:
             else { sEq[0].set(0, sr, dead ? 700 : 1100, 0.7); nEq = 1; smpRel = t60Mul(dead ? 0.08f : 0.7f); smpGain *= dead ? 0.6f : 1.3f; }
         } else {
             burstEnv = 0; // the recording already has the finger/pick noise
+            if (artic == Artic::Dead && !modeled) smpRel = t60Mul(0.3f); // a few dead takes were not fully muted and ring on
         }
         for (int k = 0; k < nEq; ++k) sEq[k].reset();
         if (modeled) { epos = 0; estep = step; glide = 0; std::fill(hist.begin(), hist.end(), 0.0f); }

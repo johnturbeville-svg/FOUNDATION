@@ -982,8 +982,8 @@ upright 60 127 60 33 64 1 106035 109913 -10.382 -12.2 upright_60_2_1.flac
 upright 60 127 60 33 64 2 0 0 -11.464 -11.9 upright_60_2_2.flac
 upright 60 127 60 65 96 1 0 0 -8.870 -9.8 upright_60_3_1.flac
 upright 60 127 60 65 96 2 105725 109913 -9.094 -7.0 upright_60_3_2.flac
-upright 60 127 60 97 127 1 0 0 -2.325 0.0 upright_60_4_1.flac
-upright 60 127 60 97 127 2 106014 109913 -4.855 0.0 upright_60_4_2.flac
+upright 60 127 60 97 127 1 0 0 -2.325 16.0 upright_60_4_1.flac
+upright 60 127 60 97 127 2 106014 109913 -4.855 24.0 upright_60_4_2.flac
 uclack 0 0 0 1 127 1 0 0 0 0 uclack_0_1.flac
 uclack 0 0 0 1 127 2 0 0 0 0 uclack_0_2.flac
 uclack 0 0 0 1 127 3 0 0 0 0 uclack_0_3.flac

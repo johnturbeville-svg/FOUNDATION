@@ -2,6 +2,7 @@
 // With a samples dir the hybrid (recorded) engine plays; without it, the pure waveguide.
 // One dry note, for measuring the model against a recording: render note <bass> <artic> <midi> <vel 1-127> <sec> <out.wav> [samples [modeled]]
 // A third argument "modeled" renders the riffs with the modeled strings.
+// A chromatic scale, dry, for auditing: render scale <bass> <artic> <vel> <lo> <hi> <sec per note> <out.wav> samples
 #include "../dsp/Amp.h"
 #include "../dsp/Riffs.h"
 #include "../plugin/SampleLoader.h"
@@ -38,7 +39,28 @@ static int renderNote(int argc, char** argv) {
     return 0;
 }
 
+static int renderScale(int argc, char** argv) {
+    if (argc < 10) { std::printf("render scale <bass> <artic> <vel> <lo> <hi> <sec> <out.wav> samples\n"); return 1; }
+    auto bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[9]));
+    const int sr = 48000, lo = std::atoi(argv[5]), hi = std::atoi(argv[6]);
+    const size_t len = size_t(std::atof(argv[7]) * sr);
+    Engine e; e.prepare(sr); e.setSampleBank(bank.get());
+    EngineSettings s; s.bass = std::atoi(argv[2]); s.artic = Artic(std::atoi(argv[3])); e.setSettings(s);
+    std::vector<float> out(len * size_t(hi - lo + 1));
+    for (int n = lo; n <= hi; ++n) {
+        float* o = &out[len * size_t(n - lo)];
+        e.noteOn(n, std::atoi(argv[4]));
+        for (size_t pos = 0; pos < len; pos += 256) {
+            if (pos <= len * 3 / 4 && pos + 256 > len * 3 / 4) e.noteOff(n); // held for 3/4 of its slot, then released
+            e.render(o + pos, int(std::min<size_t>(256, len - pos)));
+        }
+    }
+    writeWav(argv[8], out, sr);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "scale") return renderScale(argc, argv);
     if (argc > 1 && std::string(argv[1]) == "note") return renderNote(argc, argv);
     std::string dir = argc > 1 ? argv[1] : ".";
     std::unique_ptr<SampleBank> bank;
