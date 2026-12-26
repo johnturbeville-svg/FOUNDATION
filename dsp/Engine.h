@@ -115,7 +115,7 @@ public:
             peq[1].set(0, sr, vo.pLpHz * (0.25f + 0.75f * t) * (slapping ? 1.6f : 1.0f), 0.7);
             for (int k = 0; k < m.numStrings; ++k) { // the open strings, with the same measured physics as the played ones
                 float f = midiToHz(float(m.open[k]));
-                openStr[k].tune(f, sr, 6.9078 / (3.0 * m.t60), (m.pRecordings ? 0.0035 : 0.0045) * (0.10 / m.hfRatio) * (k == 0 ? 1.25 : 1.0), dispersionCoef(f, sr, m.disp / 0.34));
+                openStr[k].tune(f, sr, 6.9078 / (3.0 * m.t60), (m.pRecordings ? 0.0035 : 0.0045) * (0.10 / m.hfRatio) * (k == 0 ? 1.25 : 1.0) * (m.upright ? kUprightLoss : 1.0f), dispersionCoef(f, sr, m.disp / 0.34));
             }
         }
         // Modeled strings: the strings nobody is playing ring along through the bridge (the recordings already have this).

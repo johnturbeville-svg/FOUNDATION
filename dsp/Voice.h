@@ -133,17 +133,17 @@ public:
         if (released) return;
         released = true;
         relT60 = releaseSec;
-        if (!smp || modeled) setSustain(true); // recorded notes: the string model is only the steel layer, faded by smpEnv: no loss switch, no click
+        if (!smp) setSustain(true); // with a recording (modeled too) smpEnv fades the note: switching the loop's loss clicks, even glided
         retune(bend);
         if (smp) {
-            smpRel = modeled ? 1.0f : t60Mul(releaseSec); // modeled: the damped string releases itself
+            smpRel = t60Mul(releaseSec);
             // The real string-release noise: not every note, and never the same level twice (Noise knob sets the amount).
             if (relSmp && !clack && artic != Artic::Dead && u01() < 0.45f) { rpos = 0; relGain = noiseAmt * (0.3f + 0.7f * u01()) * (pBus ? 1.0f : 0.35f); relFade = 1; } // as quiet on every bass as on the (lower-mixed) P bus
             return;
         }
         if (fret > 0 && artic != Artic::Dead) startBurst(2600, 2.0, 0.025f * noiseAmt, 0.04f); // finger leaving the string
     }
-    void choke() { relT60 = 0.012f; released = true; setSustain(true); retune(bend); smpRel = t60Mul(0.02f); relFade = t60Mul(0.03f); } // another note takes this string
+    void choke() { relT60 = 0.012f; released = true; if (!smp) { setSustain(true); retune(bend); } smpRel = t60Mul(0.02f); relFade = t60Mul(0.03f); } // another note takes this string
 
     void setBend(float semis) { bend = semis; if (active) retune(semis); if (smp) tgtSemi = float(note) + semis - smp->root - smp->tuneCents * 0.01f; }
 
@@ -334,6 +334,7 @@ private:
         }
         for (int k = 0; k < nEq; ++k) sEq[k].reset();
         if (modeled) { epos = 0; estep = step; glide = 0; std::fill(hist.begin(), hist.end(), 0.0f); }
+        if (modeled && up && artic != Artic::Mute) smpGain *= 0.7f; // measured: the modeled upright rang ~3 dB over its recordings
     }
 
     // Commuted synthesis: the recording's own pluck (pickup and amp included) into the fitted two-plane string.
@@ -441,6 +442,7 @@ private:
         // measured: 0.0035 on the real P bass, 0.0045 on the Black And Blue basses the other models are voiced from
         sigA = (m.pRecordings ? 0.0035f : 0.0045f) * (0.10f / m.hfRatio) * (str == 0 ? 1.25f : 1.0f); // thickest string loses treble fastest
         sigBase = 6.9078f / (3.0f * m.t60);                                  // the air-and-bridge floor under the low notes
+        if (m.upright) sigA *= kUprightLoss;
         if (artic == Artic::Mute) law(0.55f, 0.05f);
         if (artic == Artic::Dead) law(0.05f, 0.012f);
         if (rel) law(relT60, relT60 * 0.3f);

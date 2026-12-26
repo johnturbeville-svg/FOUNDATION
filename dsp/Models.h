@@ -29,6 +29,10 @@ struct BassModel {
     bool upright = false;     // an acoustic double bass: every style plays its pizzicato recordings
 };
 
+// Measured on the upright's recordings: its higher notes die 2-3x faster than the decay law's hfRatio alone gives
+// (hfRatio also sets how fast its recorded notes darken, so it stays as voiced).
+inline constexpr float kUprightLoss = 2.5f;
+
 enum Bass { P74, J69, JBridge, FlatP, Five, VrfxHH, P74Steel, Upright, kNumBasses };
 
 inline const BassModel& model(int b) {

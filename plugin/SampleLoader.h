@@ -1,5 +1,6 @@
 // Loads samples/manifest.txt + FLAC files into a SampleBank (JUCE decodes the FLAC).
 #pragma once
+#include "../dsp/Models.h"
 #include "../dsp/Samples.h"
 #include "../dsp/StringMath.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -38,7 +39,7 @@ inline std::unique_ptr<SampleBank> loadSampleBank(const juce::File& dir, const s
         for (size_t i = 0; i < x.pcm.size(); ++i) x.pcm[i] = int16_t(juce::jlimit(-32767, 32767, juce::roundToInt(p[i] * 32768.0f)));
         if (s != SampleSet::Rel && s != SampleSet::UClack) // noises, no string in them
             x.exc = extractExcitation(x.pcm.data(), x.pcm.size(), x.rate, 440.0 * std::pow(2.0, (x.root + x.tuneCents * 0.01 - 69) / 12),
-                                       s == SampleSet::PFinger ? 0.0035 : 0.0045); // each set's measured string
+                                       s == SampleSet::PFinger ? 0.0035 : s == SampleSet::Upright ? 0.0045 * (0.10 / model(Upright).hfRatio) * kUprightLoss : 0.0045); // each set's measured string
         bank->set[int(s)].push_back(std::move(x));
     }
     return bank->empty() ? nullptr : std::move(bank);

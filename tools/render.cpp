@@ -40,12 +40,12 @@ static int renderNote(int argc, char** argv) {
 }
 
 static int renderScale(int argc, char** argv) {
-    if (argc < 10) { std::printf("render scale <bass> <artic> <vel> <lo> <hi> <sec> <out.wav> samples\n"); return 1; }
+    if (argc < 10) { std::printf("render scale <bass> <artic> <vel> <lo> <hi> <sec> <out.wav> samples [modeled]\n"); return 1; }
     auto bank = loadSampleBank(juce::File::getCurrentWorkingDirectory().getChildFile(argv[9]));
     const int sr = 48000, lo = std::atoi(argv[5]), hi = std::atoi(argv[6]);
     const size_t len = size_t(std::atof(argv[7]) * sr);
     Engine e; e.prepare(sr); e.setSampleBank(bank.get());
-    EngineSettings s; s.bass = std::atoi(argv[2]); s.artic = Artic(std::atoi(argv[3])); e.setSettings(s);
+    EngineSettings s; s.bass = std::atoi(argv[2]); s.artic = Artic(std::atoi(argv[3])); s.modeled = argc > 10; e.setSettings(s);
     std::vector<float> out(len * size_t(hi - lo + 1));
     for (int n = lo; n <= hi; ++n) {
         float* o = &out[len * size_t(n - lo)];
